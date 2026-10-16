@@ -1,0 +1,36 @@
+{
+ "query_status": "ok",
+ "data": [
+  {
+   "id": "1404545",
+   "ioc": "77.91.124.20:4444",
+   "threat_type": "botnet_cc",
+   "threat_type_desc": "Indicator that identifies a botnet command&control server (C&C)",
+   "ioc_type": "ip:port",
+   "ioc_type_desc": "ip:port combination",
+   "malware": "win.redline_stealer",
+   "malware_printable": "RedLine Stealer",
+   "malware_alias": null,
+   "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/win.redline_stealer",
+   "confidence_level": 100,
+   "first_seen": "2026-09-20 10:00:00 UTC",
+   "last_seen": null,
+   "reference": null,
+   "reporter": "abuse_ch",
+   "tags": [
+    "RedLineStealer"
+   ]
+  },
+  {
+   "id": "1404999",
+   "ioc": "77.91.124.200:80",
+   "threat_type": "botnet_cc",
+   "ioc_type": "ip:port",
+   "malware": "x",
+   "malware_printable": "Other",
+   "confidence_level": 50,
+   "first_seen": "2026-09-21 10:00:00 UTC",
+   "tags": null
+  }
+ ]
+}

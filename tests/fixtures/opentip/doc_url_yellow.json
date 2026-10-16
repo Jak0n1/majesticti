@@ -1,0 +1,12 @@
+{
+ "Zone": "Yellow",
+ "UrlGeneralInfo": {
+  "Url": "http://ads.example-cdn.net/x",
+  "Host": "ads.example-cdn.net",
+  "Categories": [
+   {
+    "Name": "Adware"
+   }
+  ]
+ }
+}

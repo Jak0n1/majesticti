@@ -1,0 +1,16 @@
+{
+ "indicator": "google.com",
+ "type": "domain",
+ "validation": [
+  {
+   "source": "majestic",
+   "message": "Whitelisted domain google.com",
+   "name": "Whitelisted domain"
+  }
+ ],
+ "pulse_info": {
+  "count": 0,
+  "pulses": [],
+  "references": []
+ }
+}

@@ -1,0 +1,41 @@
+{
+ "query_status": "ok",
+ "urlhaus_reference": "https://urlhaus.abuse.ch/host/update-check.xyz/",
+ "host": "update-check.xyz",
+ "firstseen": "2026-09-30 10:00:00 UTC",
+ "url_count": "2",
+ "blacklists": {
+  "spamhaus_dbl": "abused_legit_malware",
+  "surbl": "listed"
+ },
+ "urls": [
+  {
+   "id": "1",
+   "urlhaus_reference": "https://urlhaus.abuse.ch/url/1/",
+   "url": "http://update-check.xyz/a.sh",
+   "url_status": "offline",
+   "date_added": "2026-09-30 10:00:00 UTC",
+   "threat": "malware_download",
+   "reporter": "x",
+   "larted": "true",
+   "takedown_time_seconds": "3600",
+   "tags": [
+    "sh"
+   ]
+  },
+  {
+   "id": "2",
+   "urlhaus_reference": "https://urlhaus.abuse.ch/url/2/",
+   "url": "http://update-check.xyz/payload.bin",
+   "url_status": "online",
+   "date_added": "2026-10-01 09:12:00 UTC",
+   "threat": "malware_download",
+   "reporter": "x",
+   "larted": "true",
+   "takedown_time_seconds": null,
+   "tags": [
+    "mozi"
+   ]
+  }
+ ]
+}

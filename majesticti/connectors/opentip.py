@@ -1,0 +1,135 @@
+"""Kaspersky OpenTIP (TZ §5.6). Free token with a daily request limit.
+
+API: GET https://opentip.kaspersky.com/api/v1/search/{hash|ip|domain|url}?request=…,
+header x-api-key. Every object gets a zone (Red/Orange/Yellow/Grey[/Green]); related
+objects carry their own zones and never affect the checked IOC's verdict (TZ F-VD-10).
+⚠ Based on documentation; exact field names and the "not found" response must be
+verified with recorded responses (TZ §13, question 3a).
+"""
+
+import logging
+from datetime import timedelta
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from majesticti.connectors.base import ApiConnector
+from majesticti.core.models import Ioc, IocType, RelatedObject, SourceResult, SourceVerdict, Trust
+
+logger = logging.getLogger(__name__)
+
+API = "https://opentip.kaspersky.com/api/v1/search"
+MAX_RELATED = 20
+
+ZONES: dict[str, tuple[SourceVerdict, str, str | None]] = {
+    # zone: (verdict, Russian name, tag)
+    "red": (SourceVerdict.MALICIOUS, "Красная", None),
+    "orange": (SourceVerdict.SUSPICIOUS, "Оранжевая", "untrusted"),
+    "yellow": (SourceVerdict.SUSPICIOUS, "Жёлтая", "adware/riskware"),
+    "grey": (SourceVerdict.UNRATED, "Серая", None),
+    "gray": (SourceVerdict.UNRATED, "Серая", None),
+    "green": (SourceVerdict.BENIGN, "Зелёная", None),  # not in docs we saw; handled anyway
+}
+_SEARCH_KIND = {
+    IocType.MD5: "hash",
+    IocType.SHA1: "hash",
+    IocType.SHA256: "hash",
+    IocType.IPV4: "ip",
+    IocType.DOMAIN: "domain",
+    IocType.URL: "url",
+}
+_ID_KEYS = ("Ip", "Domain", "Url", "Host", "Sha256", "Md5", "Sha1")
+
+
+def _zone(value: object) -> tuple[SourceVerdict, str, str | None] | None:
+    return ZONES.get(str(value).strip().lower()) if value else None
+
+
+class OpenTipConnector(ApiConnector):
+    name = "opentip"
+    title = "Kaspersky OpenTIP"
+    supported_types = frozenset(_SEARCH_KIND)
+    key_setting = "opentip_key"
+    daily_limit_setting = "opentip_daily_limit"
+    trust = Trust.HIGH
+    max_concurrency = 2  # be gentle with the daily quota
+
+    def cache_ttl_for(self, ioc: Ioc) -> timedelta:
+        return timedelta(hours=72) if ioc.type.is_hash else timedelta(hours=24)
+
+    async def fetch(self, ioc: Ioc, client: httpx.AsyncClient) -> Any:
+        try:
+            response = await self._request(
+                client,
+                "GET",
+                f"{API}/{_SEARCH_KIND[ioc.type]}",
+                params={"request": ioc.value},
+                headers={"x-api-key": self._api_key or ""},
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+        return response.json()
+
+    def parse(self, ioc: Ioc, data: Any) -> SourceResult:
+        if not data:
+            return self.result(ioc, SourceVerdict.NOT_FOUND, summary="Нет данных в OpenTIP")
+
+        raw_zone = data.get("Zone")
+        zone = _zone(raw_zone)
+        if zone is None:
+            logger.warning("opentip: unknown zone value %r", raw_zone)
+            verdict, zone_name, tag = SourceVerdict.UNRATED, str(raw_zone or "—"), None
+        else:
+            verdict, zone_name, tag = zone
+
+        general = next(
+            (v for k, v in data.items() if k.endswith("GeneralInfo") and isinstance(v, dict)), {}
+        )
+        status = general.get("FileStatus") or general.get("Status")
+        categories = [
+            c.get("Name", c) if isinstance(c, dict) else c for c in general.get("Categories") or []
+        ]
+        summary = f"{zone_name} зона" + (f": {status}" if status else "")
+        return self.result(
+            ioc,
+            verdict,
+            summary=summary,
+            details={
+                "zone": raw_zone,
+                "status": status,
+                "categories": categories,
+                "general": general,
+            },
+            tags=[tag] if tag else [],
+            related=self._related(data),
+            evidence_url=f"https://opentip.kaspersky.com/{quote(ioc.value, safe='')}/",
+        )
+
+    @staticmethod
+    def _related(data: dict[str, Any]) -> list[RelatedObject]:
+        """Every list of objects that carry their own `Zone` (DNS resolutions, URLs, files…)."""
+        related: list[RelatedObject] = []
+        for key, items in data.items():
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if not isinstance(item, dict) or "Zone" not in item:
+                    continue
+                value = next((item[k] for k in _ID_KEYS if item.get(k)), None)
+                zone = _zone(item.get("Zone"))
+                if value is None:
+                    continue
+                related.append(
+                    RelatedObject(
+                        value=str(value),
+                        kind=key,
+                        verdict=zone[0] if zone else SourceVerdict.UNRATED,
+                        note=f"{zone[1] if zone else item.get('Zone')} зона",
+                    )
+                )
+                if len(related) >= MAX_RELATED:
+                    return related
+        return related

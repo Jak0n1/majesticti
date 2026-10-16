@@ -1,0 +1,27 @@
+{
+ "Zone": "Red",
+ "FileGeneralInfo": {
+  "FileStatus": "Malware",
+  "Sha1": "5ff465afaabcbf0150d1a3ab2c2e74f3a4426467",
+  "Md5": "84c82835a5d21bbcf75a61706d8ab549",
+  "Sha256": "ed01ebfbc9eb5bbea545af4d01bf5f1071661840480439c6e5babe8e080e41aa",
+  "FirstSeen": "2017-05-12T07:31:10Z",
+  "LastSeen": "2026-10-15T23:12:00Z",
+  "Size": 3514368,
+  "Type": "PE",
+  "HitsCount": 100000
+ },
+ "DetectionsInfo": [
+  {
+   "LastDetectDate": "2026-10-15T23:00:00Z",
+   "Zone": "Red",
+   "DetectionName": "Trojan-Ransom.Win32.Wanna.m"
+  }
+ ],
+ "FileDownloadedFromUrls": [
+  {
+   "Url": "drop.evil.top/wc.exe",
+   "Zone": "Red"
+  }
+ ]
+}

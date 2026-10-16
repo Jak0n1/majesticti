@@ -7,7 +7,7 @@ which never raises: every failure becomes a SourceResult with an error-type verd
 import logging
 import time
 from abc import ABC, abstractmethod
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
 
 import httpx
@@ -19,6 +19,10 @@ from majesticti.core.models import Ioc, IocType, SourceResult, SourceVerdict, Tr
 logger = logging.getLogger(__name__)
 
 _LIMITER = HostRateLimiter()
+
+
+class SourceUnavailableError(Exception):
+    """The source answered, but not usefully (empty body, maintenance page...)."""
 
 
 class Connector(ABC):
@@ -85,6 +89,8 @@ class Connector(ABC):
             result = await self.query(ioc, client)
         except httpx.TimeoutException:
             result = self.error(ioc, "Таймаут ответа источника", "timeout")
+        except SourceUnavailableError as exc:
+            result = self.error(ioc, f"Источник временно недоступен: {exc}", "unavailable")
         except httpx.HTTPStatusError as exc:
             result = self._http_error(ioc, exc.response.status_code)
         except httpx.TransportError as exc:
@@ -109,3 +115,43 @@ class Connector(ABC):
         if status in (401, 403):
             return self.error(ioc, f"Ключ API отклонён источником (HTTP {status})", "auth")
         return self.error(ioc, f"Источник вернул HTTP {status}", f"http_{status}")
+
+
+class ApiConnector(Connector):
+    """A connector split into network I/O and pure parsing.
+
+    `fetch()` returns the decoded source payload (None means "not found"); `parse()` turns
+    it into a SourceResult without I/O. Tests feed recorded payloads straight into
+    `parse()`, and scripts/record_fixture.py saves what `fetch()` returns.
+    """
+
+    @abstractmethod
+    async def fetch(self, ioc: Ioc, client: httpx.AsyncClient) -> Any:
+        """Query the source and return the decoded payload, or None if not found."""
+
+    @abstractmethod
+    def parse(self, ioc: Ioc, data: Any) -> SourceResult:
+        """Convert a payload returned by fetch() into a result. Must not do I/O."""
+
+    async def query(self, ioc: Ioc, client: httpx.AsyncClient) -> SourceResult:
+        return self.parse(ioc, await self.fetch(ioc, client))
+
+    def now(self) -> datetime:
+        """Current time; overridden in tests that check age-based tags."""
+        return utcnow()
+
+
+def parse_datetime(value: object) -> datetime | None:
+    """Parse the timestamp formats sources use; naive values are treated as UTC."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip().removesuffix(" UTC").replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def short_date(value: datetime | None) -> str:
+    return value.strftime("%Y-%m-%d") if value else "—"

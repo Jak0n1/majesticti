@@ -1,0 +1,24 @@
+{
+ "Zone": "Orange",
+ "DomainGeneralInfo": {
+  "Domain": "update-check.xyz",
+  "FilesCount": 3,
+  "UrlsCount": 5,
+  "HitsCount": 120,
+  "Ipv4Count": 2,
+  "Categories": [
+   "CATEGORY_MALWARE"
+  ]
+ },
+ "DomainDnsResolutions": [
+  {
+   "Ip": "185.244.25.11",
+   "Zone": "Red",
+   "FirstSeen": "2026-09-30T00:00:00Z"
+  },
+  {
+   "Ip": "8.8.8.8",
+   "Zone": "Green"
+  }
+ ]
+}
