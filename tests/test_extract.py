@@ -83,6 +83,7 @@ def test_url_with_invalid_idn_host_is_ignored() -> None:
     assert extract("http://xn--a.ru/").iocs == []
 
 
+@pytest.mark.perf
 def test_extraction_performance_1mb() -> None:
     """TZ NF-P-2: extracting from 1 MB of text takes ≤ 1 s."""
     line = (

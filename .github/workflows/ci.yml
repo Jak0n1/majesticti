@@ -32,5 +32,8 @@ jobs:
       - name: Tests
         run: uv run pytest
 
+      - name: Performance budgets
+        run: uv run pytest -m perf --no-cov
+
       - name: Dependency audit
         run: uv run pip-audit --skip-editable

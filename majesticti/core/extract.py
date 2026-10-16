@@ -205,11 +205,22 @@ class _Found:
     item: Ioc | SkippedIoc
 
 
-def _mask(text: str, start: int, end: int) -> str:
-    return text[:start] + " " * (end - start) + text[end:]
+def _mask(text: str, spans: list[tuple[int, int]]) -> str:
+    """Blank out non-overlapping, ordered spans in one pass (positions are preserved)."""
+    if not spans:
+        return text
+    parts: list[str] = []
+    prev = 0
+    for start, end in spans:
+        parts.append(text[prev:start])
+        parts.append(" " * (end - start))
+        prev = end
+    parts.append(text[prev:])
+    return "".join(parts)
 
 
 def _scan(text: str) -> Iterator[_Found]:
+    spans: list[tuple[int, int]] = []
     for m in _URL_RE.finditer(text):
         raw = _strip_url_tail(m.group())
         try:
@@ -219,8 +230,10 @@ def _scan(text: str) -> Iterator[_Found]:
         else:
             if ioc is not None:
                 yield _Found(m.start(), ioc)
-        text = _mask(text, m.start(), m.start() + len(raw))
+        spans.append((m.start(), m.start() + len(raw)))
+    text = _mask(text, spans)
 
+    spans = []
     for m in _IPV6_RE.finditer(text):
         candidate = m.group()
         if ":" not in candidate.strip(":") or not any(c.isalnum() for c in candidate):
@@ -228,13 +241,14 @@ def _scan(text: str) -> Iterator[_Found]:
         ip = _parse_ip(candidate)
         if ip is None or ip.version != 6:
             continue
-        text = _mask(text, m.start(), m.end())
+        spans.append((m.start(), m.end()))
         try:
             _check_public_ip(ip, IocType.IPV6)
         except _SkipError as exc:
             yield _Found(m.start(), exc.skipped)
         else:
             yield _Found(m.start(), Ioc(value=str(ip), type=IocType.IPV6))
+    text = _mask(text, spans)
 
     for m in _IPV4_RE.finditer(text):
         ip = _parse_ip(m.group())

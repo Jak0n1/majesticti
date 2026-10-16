@@ -76,7 +76,8 @@ plugins = ["pydantic.mypy"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-ra --strict-markers --cov=majesticti --cov-report=term-missing"
+addopts = "-ra --strict-markers -m 'not perf' --cov=majesticti --cov-report=term-missing"
+markers = ["perf: performance budget tests; run without coverage: pytest -m perf --no-cov"]
 
 [tool.coverage.run]
 branch = true
