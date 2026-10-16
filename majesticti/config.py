@@ -1,0 +1,49 @@
+"""Runtime settings from environment / .env (TZ F-AD-1). API keys never live in the database."""
+
+from pathlib import Path
+from typing import Annotated
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="MTI_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_ignore_empty=True,  # "MTI_OTX_KEY=" means "not set", not an empty key
+        extra="ignore",
+    )
+
+    # Server
+    host: str = "127.0.0.1"  # TZ NF-S-1: localhost by default
+    port: int = 8000
+    database_url: str = "sqlite+aiosqlite:///./data/majesticti.db"
+    log_level: str = "INFO"
+
+    # Checks
+    max_iocs_per_check: int = Field(default=100, ge=1, le=10_000)
+    source_timeout: float = Field(default=10.0, gt=0)
+    history_enabled: bool = True
+    allowlist_path: Path | None = None
+    proxy: str | None = None  # outgoing HTTP(S) proxy for all sources (TZ F-EN-8)
+    disabled_sources: Annotated[frozenset[str], NoDecode] = frozenset()  # "crtsh,rdap"
+
+    # Source API keys (BYO-keys)
+    abusech_key: SecretStr | None = None
+    opentip_key: SecretStr | None = None
+    opentip_daily_limit: int | None = Field(default=None, ge=0)
+    otx_key: SecretStr | None = None
+
+    @field_validator("disabled_sources", mode="before")
+    @classmethod
+    def _split_csv(cls, v: object) -> object:
+        if isinstance(v, str):
+            return frozenset(s.strip().lower() for s in v.split(",") if s.strip())
+        return v
+
+    def secret_values(self) -> list[str]:
+        """All configured secrets — used to scrub logs and recorded fixtures."""
+        secrets = (self.abusech_key, self.opentip_key, self.otx_key)
+        return [s.get_secret_value() for s in secrets if s is not None]
