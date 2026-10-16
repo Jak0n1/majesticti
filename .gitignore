@@ -20,7 +20,7 @@ coverage.xml
 htmlcov/
 
 # Local data
-data/
+/data/
 *.db
 *.sqlite3
 
