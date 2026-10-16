@@ -1,0 +1,109 @@
+"""Check workflow: extract → fan out → aggregate → (optionally) persist.
+
+Used by the REST API and the UI. Private checks and MTI_HISTORY_ENABLED=false write
+nothing to the database (TZ F-HS-2); the pasted text itself is never stored.
+"""
+
+import hashlib
+import uuid
+from collections.abc import AsyncIterator, Callable, Collection
+from datetime import datetime
+
+from pydantic import BaseModel
+
+from majesticti.core.allowlist import Allowlist
+from majesticti.core.cache import utcnow
+from majesticti.core.extract import DEFAULT_MAX_IOCS, ExtractionResult, extract
+from majesticti.core.models import AggregateResult, Ioc, SourceResult
+from majesticti.core.orchestrator import Orchestrator
+from majesticti.core.verdict import aggregate
+from majesticti.db.repo import HistoryRepo
+
+
+class PreparedCheck(BaseModel):
+    id: str
+    created_at: datetime
+    case_tag: str | None
+    private: bool
+    extraction: ExtractionResult
+    persisted: bool
+
+
+class CheckEvent(BaseModel):
+    """One source answered for one IOC; `aggregate` is the IOC's verdict so far."""
+
+    check_id: str
+    result: SourceResult
+    aggregate: AggregateResult
+
+
+class CheckService:
+    def __init__(
+        self,
+        orchestrator: Orchestrator,
+        history: HistoryRepo | None,
+        *,
+        allowlist: Allowlist | None = None,
+        max_iocs: int = DEFAULT_MAX_IOCS,
+        history_enabled: bool = True,
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._orchestrator = orchestrator
+        self._history = history if history_enabled else None
+        self._allowlist = allowlist
+        self._max_iocs = max_iocs
+        self._clock = clock
+
+    async def prepare(
+        self, text: str, *, case_tag: str | None = None, private: bool = False
+    ) -> PreparedCheck:
+        """Extract IOCs and register the check. Raises InputTooLargeError."""
+        extraction = extract(text, max_iocs=self._max_iocs)
+        case_tag = (case_tag or "").strip() or None
+        prepared = PreparedCheck(
+            id=str(uuid.uuid4()),
+            created_at=self._clock(),
+            case_tag=case_tag,
+            private=private,
+            extraction=extraction,
+            persisted=self._history is not None and not private,
+        )
+        if prepared.persisted and self._history is not None:
+            await self._history.create_check(
+                prepared.id,
+                created_at=prepared.created_at,
+                case_tag=case_tag,
+                input_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                iocs=extraction.iocs,
+            )
+        return prepared
+
+    def aggregate(self, ioc: Ioc, results: list[SourceResult]) -> AggregateResult:
+        return aggregate(ioc, results, self._allowlist)
+
+    async def run(
+        self,
+        prepared: PreparedCheck,
+        *,
+        sources: Collection[str] | None = None,
+        use_cache: bool = True,
+    ) -> AsyncIterator[CheckEvent]:
+        by_ioc: dict[Ioc, list[SourceResult]] = {ioc: [] for ioc in prepared.extraction.iocs}
+        history = self._history if prepared.persisted else None
+        try:
+            async for result in self._orchestrator.run(
+                prepared.extraction.iocs, sources=sources, use_cache=use_cache
+            ):
+                by_ioc[result.ioc].append(result)
+                if history is not None:
+                    await history.add_result(prepared.id, result)
+                yield CheckEvent(
+                    check_id=prepared.id,
+                    result=result,
+                    aggregate=self.aggregate(result.ioc, by_ioc[result.ioc]),
+                )
+        finally:
+            if history is not None:
+                await history.set_aggregates(
+                    prepared.id, [self.aggregate(ioc, rs) for ioc, rs in by_ioc.items()]
+                )

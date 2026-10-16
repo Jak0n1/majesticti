@@ -84,6 +84,7 @@ markers = ["perf: performance budget tests; run without coverage: pytest -m perf
 
 [tool.coverage.run]
 branch = true
+omit = ["majesticti/db/migrations/*"]  # executed by Alembic in a worker thread
 
 [tool.coverage.report]
 fail_under = 80
