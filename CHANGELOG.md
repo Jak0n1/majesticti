@@ -2,7 +2,11 @@
 
 Формат — [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/), версии — [SemVer](https://semver.org/lang/ru/).
 
-## [Unreleased] — первая версия (MVP 0.1.0)
+## [Unreleased]
+
+## [0.1.0] — 2026-10-18
+
+Первая версия (MVP).
 
 ### Добавлено
 - Извлечение индикаторов из свободного текста: IPv4/IPv6, домены (в том числе IDN), URL, MD5/SHA-1/SHA-256;
