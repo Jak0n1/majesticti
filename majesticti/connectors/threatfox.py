@@ -1,8 +1,9 @@
 """ThreatFox (abuse.ch) — IOCs associated with malware (C2, payload delivery…).
 
 API: POST https://threatfox-api.abuse.ch/api/v1/ (JSON), header Auth-Key.
-`search_ioc` for network IOCs, `search_hash` for files (returns IOCs tied to the sample).
-⚠ Based on documentation; verify with recorded responses.
+`search_ioc` finds the IOC itself (hashes included: ThreatFox lists payload hashes as IOCs);
+`search_hash` returns the network IOCs (C2…) tied to a sample. A hash needs both queries.
+Verified with recorded responses (tests/fixtures/threatfox/).
 """
 
 from typing import Any
@@ -24,14 +25,16 @@ class ThreatFoxConnector(AbuseChConnector):
         {IocType.IPV4, IocType.DOMAIN, IocType.URL, IocType.MD5, IocType.SHA256}
     )
 
-    async def fetch(self, ioc: Ioc, client: httpx.AsyncClient) -> Any:
-        body = (
-            {"query": "search_hash", "hash": ioc.value}
-            if ioc.type.is_hash
-            else {"query": "search_ioc", "search_term": ioc.value}
-        )
+    async def _query(self, client: httpx.AsyncClient, body: dict[str, str]) -> Any:
         response = await self._request(client, "POST", API, json=body, headers=self._headers())
         return response.json()
+
+    async def fetch(self, ioc: Ioc, client: httpx.AsyncClient) -> Any:
+        own = await self._query(client, {"query": "search_ioc", "search_term": ioc.value})
+        if not ioc.type.is_hash:
+            return own
+        linked = await self._query(client, {"query": "search_hash", "hash": ioc.value})
+        return {"search_ioc": own, "search_hash": linked}
 
     @staticmethod
     def _matches(ioc: Ioc, entry: dict[str, Any]) -> bool:
@@ -41,15 +44,23 @@ class ThreatFoxConnector(AbuseChConnector):
             return value == ioc.value or value.startswith(f"{ioc.value}:")
         return value == ioc.value.lower()
 
+    @staticmethod
+    def _entries(response: Any) -> list[dict[str, Any]]:
+        # On no_result, `data` is a message string, not a list.
+        return list(response.get("data") or []) if response.get("query_status") == "ok" else []
+
     def parse(self, ioc: Ioc, data: Any) -> SourceResult:
-        status = data.get("query_status")
-        if status in self.not_found_statuses:
-            return self.result(ioc, SourceVerdict.NOT_FOUND, summary="Нет в базе ThreatFox")
-        if status != "ok":
-            return self.error(ioc, f"ThreatFox: {status}", "api_status")
-        entries = data.get("data") or []
-        if not ioc.type.is_hash:
-            entries = [e for e in entries if self._matches(ioc, e)]
+        responses: list[Any] = (
+            [data["search_ioc"], data["search_hash"]] if ioc.type.is_hash else [data]
+        )
+        for response in responses:
+            status = response.get("query_status")
+            if status != "ok" and status not in self.not_found_statuses:
+                return self.error(ioc, f"ThreatFox: {status}", "api_status")
+        own = [e for e in self._entries(responses[0]) if self._matches(ioc, e)]
+        linked = self._entries(responses[1]) if ioc.type.is_hash else []
+        # The sample itself decides the verdict; failing that, C2s tied to it prove it malicious.
+        entries = own or linked
         if not entries:
             return self.result(ioc, SourceVerdict.NOT_FOUND, summary="Нет в базе ThreatFox")
 
@@ -75,7 +86,7 @@ class ThreatFoxConnector(AbuseChConnector):
                 "entries": len(entries),
             },
             tags=sorted({t for e in entries for t in (e.get("tags") or [])}),
-            # For a hash, ThreatFox returns the network IOCs (C2…) linked to the sample.
+            # For a hash, the network IOCs (C2…) linked to the sample.
             related=[
                 RelatedObject(
                     value=str(e["ioc"]),
@@ -83,8 +94,8 @@ class ThreatFoxConnector(AbuseChConnector):
                     verdict=SourceVerdict.MALICIOUS,
                     note=e.get("threat_type"),
                 )
-                for e in entries[:MAX_RELATED]
-                if ioc.type.is_hash and e.get("ioc")
+                for e in linked[:MAX_RELATED]
+                if e.get("ioc")
             ],
             evidence_url=f"https://threatfox.abuse.ch/ioc/{first['id']}/"
             if first.get("id")

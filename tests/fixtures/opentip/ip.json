@@ -1,0 +1,19 @@
+{
+ "Zone": "Red",
+ "IpGeneralInfo": {
+  "Status": "known",
+  "CountryCode": "DE",
+  "HitsCount": 10,
+  "FirstSeen": "2026-10-16T21:40:17.75Z",
+  "Ip": "193.233.75.115"
+ },
+ "IpWhoIs": {
+  "Net": {
+   "RangeStart": "193.233.75.0",
+   "RangeEnd": "193.233.75.255",
+   "Created": "2026-02-13T13:00:49Z",
+   "Changed": "2026-09-30T12:52:59Z",
+   "Name": "DHOST_NET"
+  }
+ }
+}

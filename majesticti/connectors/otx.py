@@ -1,10 +1,13 @@
 """AlienVault OTX — community pulses (medium trust: anyone can publish a pulse).
 
 API: GET https://otx.alienvault.com/api/v1/indicators/{section}/{value}/general,
-header X-OTX-API-KEY. Unknown indicators usually come back with pulse_info.count = 0.
-⚠ Based on documentation; verify with recorded responses (especially URL encoding).
+header X-OTX-API-KEY. Unknown indicators come back with pulse_info.count = 0 (also for
+URLs, which go percent-encoded into the path). Verified with recorded responses
+(tests/fixtures/otx/). Pulse malware families are free text typed by pulse authors, so only
+the most frequent ones become tags; the full list stays in details.
 """
 
+from collections import Counter
 from typing import Any
 from urllib.parse import quote
 
@@ -15,6 +18,8 @@ from majesticti.core.models import Ioc, IocType, SourceResult, SourceVerdict, Tr
 
 API = "https://otx.alienvault.com/api/v1/indicators"
 MAX_PULSE_NAMES = 3
+MAX_TAGS = 5
+_NOISE = frozenset({"", "unknown"})
 
 _SECTIONS = {
     IocType.IPV4: "IPv4",
@@ -68,15 +73,22 @@ class OtxConnector(ApiConnector):
         pulses = pulse_info.get("pulses") or []
         count = int(pulse_info.get("count") or len(pulses))
         validation = [v.get("message") or v.get("source") for v in data.get("validation") or []]
-        families = sorted(
+        family_counts = Counter(
+            name
+            for p in pulses
+            for f in (p.get("malware_families") or [])
+            if isinstance(f, dict)
+            and (name := str(f.get("display_name") or f.get("id") or "").strip()).lower()
+            not in _NOISE
+        )
+        families = [name for name, _ in family_counts.most_common()]
+        adversaries = sorted(
             {
-                str(f.get("display_name") or f.get("id"))
+                a
                 for p in pulses
-                for f in (p.get("malware_families") or [])
-                if isinstance(f, dict)
+                if (a := str(p.get("adversary") or "").strip()).lower() not in _NOISE
             }
         )
-        adversaries = sorted({str(p["adversary"]) for p in pulses if p.get("adversary")})
         details = {
             "pulse_count": count,
             "pulses": [p.get("name") for p in pulses[:10]],
@@ -91,7 +103,7 @@ class OtxConnector(ApiConnector):
                 SourceVerdict.SUSPICIOUS,
                 summary=f"Упоминается в {count} pulse(s): {names}",
                 details=details,
-                tags=families + adversaries,
+                tags=families[:MAX_TAGS] + adversaries,
                 evidence_url=evidence,
             )
         if validation:

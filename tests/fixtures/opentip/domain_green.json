@@ -1,0 +1,26 @@
+{
+ "Zone": "Green",
+ "DomainGeneralInfo": {
+  "UrlsCount": 10,
+  "HitsCount": 10,
+  "Domain": "bociljp.xyz",
+  "Ipv4Count": 2
+ },
+ "DomainWhoIsInfo": {
+  "DomainName": "bociljp.xyz",
+  "Created": "2026-02-20T21:00:00Z",
+  "Updated": "2026-02-28T21:00:00Z",
+  "Expires": "2027-02-20T21:00:00Z",
+  "NameServers": [
+   "amalia.ns.cloudflare.com",
+   "igor.ns.cloudflare.com"
+  ],
+  "Registrar": {
+   "Info": "NameCheap, Inc",
+   "IanaId": "1068"
+  },
+  "DomainStatus": [
+   "clienttransferprohibited"
+  ]
+ }
+}

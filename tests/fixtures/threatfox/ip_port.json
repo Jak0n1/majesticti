@@ -1,0 +1,26 @@
+{
+ "query_status": "ok",
+ "data": [
+  {
+   "id": "1972653",
+   "ioc": "193.233.75.115:41012",
+   "threat_type": "botnet_cc",
+   "threat_type_desc": "Indicator that identifies a botnet command&control server (C&C)",
+   "ioc_type": "ip:port",
+   "ioc_type_desc": "ip:port combination that is used for botnet Command&control (C&C)",
+   "malware": "unknown",
+   "malware_printable": "Unknown malware",
+   "malware_alias": null,
+   "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/unknown",
+   "confidence_level": 75,
+   "is_compromised": false,
+   "first_seen": "2026-10-18 11:34:52 UTC",
+   "last_seen": null,
+   "reference": "",
+   "reporter": "abuse_ch",
+   "sightings": 1,
+   "tags": null,
+   "malware_samples": []
+  }
+ ]
+}

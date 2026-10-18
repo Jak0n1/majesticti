@@ -1,0 +1,55 @@
+{
+ "search_ioc": {
+  "query_status": "ok",
+  "data": [
+   {
+    "id": "1972348",
+    "ioc": "019a454a178d7c22cb9770d5722c1873",
+    "threat_type": "payload",
+    "threat_type_desc": "Indicator that identifies a malware sample (payload)",
+    "ioc_type": "md5_hash",
+    "ioc_type_desc": "MD5 hash of a malware sample (payload)",
+    "malware": "win.valley_rat",
+    "malware_printable": "ValleyRAT",
+    "malware_alias": "Winos",
+    "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/win.valley_rat",
+    "confidence_level": 95,
+    "is_compromised": false,
+    "first_seen": "2026-10-18 06:28:35 UTC",
+    "last_seen": null,
+    "reference": null,
+    "reporter": "Grim",
+    "sightings": 1,
+    "tags": null,
+    "malware_samples": []
+   }
+  ]
+ },
+ "search_hash": {
+  "query_status": "ok",
+  "data": [
+   {
+    "id": "1970595",
+    "ioc": "47.76.205.190:443",
+    "threat_type": "botnet_cc",
+    "threat_type_desc": "Indicator that identifies a botnet command&control server (C&C)",
+    "ioc_type": "ip:port",
+    "ioc_type_desc": "ip:port combination that is used for botnet Command&control (C&C)",
+    "malware": "win.valley_rat",
+    "malware_printable": "ValleyRAT",
+    "malware_alias": "Winos",
+    "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/win.valley_rat",
+    "confidence_level": 100,
+    "is_compromised": false,
+    "first_seen": "2026-10-17 00:10:07 UTC",
+    "last_seen": null,
+    "reference": null,
+    "reporter": "abuse_ch",
+    "tags": [
+     "RAT",
+     "ValleyRAT"
+    ]
+   }
+  ]
+ }
+}

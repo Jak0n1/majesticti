@@ -7,9 +7,15 @@ Responses of source APIs used by connector tests (`tests/test_connectors.py`).
 | *(none)* | **Recorded** from the live service (scripts/record_fixture.py or curl) — authoritative |
 | `doc_` | **Written from public API documentation** — provisional; replace with recorded responses |
 
-Status (2026-10-16):
-- `crtsh/`, `rdap/` — recorded (no key needed).
-- `urlhaus/`, `malwarebazaar/`, `threatfox/`, `opentip/`, `otx/` — `doc_` only, waiting for API keys.
+Status (2026-10-18): every source has recorded responses. Remaining `doc_` files cover cases
+not seen live yet:
+- `opentip/doc_domain_orange.json`, `opentip/doc_url_yellow.json` — Orange/Yellow zones and
+  related-object lists (the free token returned none);
+- `threatfox/doc_search_ioc_ok.json` — partial matches and low confidence for the matching rules.
+
+`otx/hash_eicar.json` is trimmed: the original listed 50 pulses (264 KB). It keeps
+`pulse_info.count = 50`, the first 5 pulses, and shortened `description`, `references`,
+`attack_ids` and `tags`.
 
 To record: put keys into `.env`, then
 

@@ -1,0 +1,26 @@
+{
+ "Zone": "Grey",
+ "UrlGeneralInfo": {
+  "Url": "g94.9win.cyou/mr",
+  "Host": "g94.9win.cyou",
+  "Ipv4Count": 0,
+  "FilesCount": 0
+ },
+ "UrlDomainWhoIs": {
+  "DomainName": "9win.cyou",
+  "Created": "2025-11-06T21:00:00Z",
+  "Updated": "2025-11-30T21:00:00Z",
+  "Expires": "2026-11-06T21:00:00Z",
+  "NameServers": [
+   "brady.ns.cloudflare.com",
+   "princess.ns.cloudflare.com"
+  ],
+  "Registrar": {
+   "Info": "NameCheap, Inc.",
+   "IanaId": "1068"
+  },
+  "DomainStatus": [
+   "clientTransferProhibited"
+  ]
+ }
+}

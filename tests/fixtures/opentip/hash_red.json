@@ -1,0 +1,619 @@
+{
+ "Zone": "Red",
+ "FileGeneralInfo": {
+  "FileStatus": "Malware",
+  "Sha1": "3395856CE81F2B7382DEE72602F798B642F14140",
+  "Md5": "44D88612FEA8A8F36DE82E1278ABB02F",
+  "Sha256": "275A021BBFB6489E54D471899F7DB9D1663FC695EC2FE2A2C4538AABF651FD0F",
+  "FirstSeen": "2010-07-26T02:22:00Z",
+  "LastSeen": "2026-10-18T08:42:00Z",
+  "Signer": "Microsoft Corporation",
+  "Size": 68,
+  "Type": "text",
+  "HitsCount": 10000000
+ },
+ "DetectionsInfo": [
+  {
+   "LastDetectDate": "2025-07-01T08:17:33.66Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Backdoor.Win32.Androm",
+   "Zone": "Red",
+   "DetectionName": "Backdoor.Win32.Androm",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2022-03-22T01:05:53.11Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Exploit.Win32.Generic",
+   "Zone": "Red",
+   "DetectionName": "BSS:Exploit.Win32.Generic",
+   "DetectionMethod": "BSS"
+  },
+  {
+   "LastDetectDate": "2026-10-18T11:40:09Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/EICAR-Test-File",
+   "Zone": "Red",
+   "DetectionName": "EICAR-Test-File"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.BAT.BWG",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.BAT.BWG.b",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:07:44Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.BAT.BWG",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.BAT.BWG.i",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:07:44Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.BAT.Krim",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.BAT.Krim.a",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:27:05Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.BAT.Without",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.BAT.Without.e",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:27:05Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.IRC.Zapchast",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.IRC.Zapchast",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:07:44Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.JS.Hetrad",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.JS.Hetrad",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:07:44Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.Allfree",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.Allfree",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T10:53:28Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.Baracuda",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.Baracuda",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T10:53:28Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.Brit",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.Brit.e",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2012-08-16T07:57:04Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.FreeLove",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.FreeLove",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T10:53:28Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.Granil",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.Granil",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:07:44Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.Injust",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.Injust",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:27:05Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.LoveLetter",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.LoveLetter.br",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:27:05Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.LoveLetter",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.LoveLetter.y",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:07:44Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.Tiltel",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.Tiltel",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T10:53:28Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.Tiltel",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.Tiltel.b",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:07:44Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.Trivol",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.Trivol",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2012-07-31T22:20:48Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.Vierika",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.Vierika",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T11:07:44Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.VBS.Vierika",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.VBS.Vierika.b",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Ainjo",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Ainjo.a",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Ainjo",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Ainjo.d",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Alcaul",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Alcaul.ak",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Alcaul",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Alcaul.e",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Avron",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Avron.b",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Gift",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Gift.b",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T10:53:28Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Hopalon",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Hopalon.b",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T10:53:28Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Maldal",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Maldal",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Mimail",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Mimail.txt",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Nocana",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Nocana.b",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Redesi",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Redesi",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.Rous",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.Rous.c",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-03-25T12:09:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Email-Worm.Win32.STD",
+   "Zone": "Red",
+   "DetectionName": "Email-Worm.Win32.STD.B",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-15T03:19:02Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Exploit.Java.Agent",
+   "Zone": "Red",
+   "DetectionName": "Exploit.Java.Agent.f",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2015-01-17T13:58:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Exploit.Java.CVE-2009-3869",
+   "Zone": "Red",
+   "DetectionName": "Exploit.Java.CVE-2009-3869.a",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2015-01-17T13:58:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Exploit.Java.CVE-2012-0507",
+   "Zone": "Red",
+   "DetectionName": "Exploit.Java.CVE-2012-0507.je",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2015-01-17T13:58:00Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Exploit.OSX.Smid",
+   "Zone": "Red",
+   "DetectionName": "Exploit.OSX.Smid.b",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2025-06-20T12:07:46.877Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Exploit.Win32.CVE-2010-0188",
+   "Zone": "Red",
+   "DetectionName": "Exploit.Win32.CVE-2010-0188.a",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2025-06-20T12:07:46.877Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Exploit.Win32.Pidief",
+   "Zone": "Red",
+   "DetectionName": "Exploit.Win32.Pidief.dci",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2017-12-17T16:12:55Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Trojan-Spy.AndroidOS.SmsThief",
+   "Zone": "Red",
+   "DetectionName": "HEUR:Trojan-Spy.AndroidOS.SmsThief.ay",
+   "DetectionMethod": "HEUR"
+  },
+  {
+   "LastDetectDate": "2020-11-13T10:10:02.347Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Trojan.Win32.Generic",
+   "Zone": "Red",
+   "DetectionName": "HEUR:Trojan.Win32.Generic",
+   "DetectionMethod": "HEUR"
+  },
+  {
+   "LastDetectDate": "2013-11-07T10:53:28Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/IRC-Worm.VBS.Generic",
+   "Zone": "Red",
+   "DetectionName": "IRC-Worm.VBS.Generic",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2025-07-01T08:17:33.66Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Trojan-Dropper.Win32.Injector",
+   "Zone": "Red",
+   "DetectionName": "Trojan-Dropper.Win32.Injector.sb",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2013-11-07T10:53:28Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Trojan.BAT.KillAV",
+   "Zone": "Red",
+   "DetectionName": "Trojan.BAT.KillAV.i",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2025-07-01T08:27:28.61Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Trojan.Win32.Reconyc",
+   "Zone": "Red",
+   "DetectionName": "Trojan.Win32.Reconyc.sb",
+   "DetectionMethod": "EXACT"
+  },
+  {
+   "LastDetectDate": "2026-10-12T14:55:30.687Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Trojan.Win32.Streamer",
+   "Zone": "Red",
+   "DetectionName": "VHO:Trojan.Win32.Streamer.gen",
+   "DetectionMethod": "VHO"
+  },
+  {
+   "LastDetectDate": "2013-04-01T23:41:42Z",
+   "DescriptionUrl": "https://threats.kaspersky.com/en/threat/Virus.DOS.BetaBoys",
+   "Zone": "Red",
+   "DetectionName": "Virus.DOS.BetaBoys.459",
+   "DetectionMethod": "EXACT"
+  }
+ ],
+ "DynamicAnalysisResults": {
+  "Detections": [
+   {
+    "Zone": "Red",
+    "Count": 49
+   },
+   {
+    "Zone": "Yellow",
+    "Count": 0
+   }
+  ],
+  "SuspiciousActivities": [
+   {
+    "Zone": "Red",
+    "Count": 0
+   },
+   {
+    "Zone": "Yellow",
+    "Count": 0
+   },
+   {
+    "Zone": "Grey",
+    "Count": 0
+   }
+  ],
+  "ExtractedFiles": [
+   {
+    "Zone": "Red",
+    "Count": 1
+   },
+   {
+    "Zone": "Yellow",
+    "Count": 0
+   },
+   {
+    "Zone": "Green",
+    "Count": 0
+   },
+   {
+    "Zone": "Grey",
+    "Count": 0
+   }
+  ],
+  "NetworkActivities": [
+   {
+    "Zone": "Red",
+    "Count": 0
+   },
+   {
+    "Zone": "Yellow",
+    "Count": 0
+   },
+   {
+    "Zone": "Green",
+    "Count": 0
+   },
+   {
+    "Zone": "Grey",
+    "Count": 0
+   }
+  ],
+  "DynamicDetections": [
+   {
+    "Zone": "Red",
+    "Threat": "Virus.DOS.BetaBoys.459"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "HEUR:Trojan-Spy.AndroidOS.SmsThief.ay"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Redesi"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Ainjo.a"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.FreeLove"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.IRC.Zapchast"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.BAT.BWG.b"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.Trivol"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Trojan.BAT.KillAV.i"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "IRC-Worm.VBS.Generic"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Mimail.txt"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Gift.b"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.Granil"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "VHO:Trojan.Win32.Streamer.gen"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Trojan.Win32.Reconyc.sb"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Trojan-Dropper.Win32.Injector.sb"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Exploit.OSX.Smid.b"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Ainjo.d"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.JS.Hetrad"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Avron.b"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "HEUR:Trojan.Win32.Generic"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Maldal"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Hopalon.b"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.Vierika.b"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.Vierika"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Exploit.Java.CVE-2012-0507.je"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.STD.B"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.Tiltel.b"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.Tiltel"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.LoveLetter.br"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.Injust"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.BAT.Without.e"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.BAT.Krim.a"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Exploit.Win32.Pidief.dci"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Exploit.Win32.CVE-2010-0188.a"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Exploit.Java.CVE-2009-3869.a"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Exploit.Java.Agent.f"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Rous.c"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Nocana.b"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "BSS:Exploit.Win32.Generic"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "EICAR-Test-File"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.LoveLetter.y"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.Brit.e"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.Baracuda"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.VBS.Allfree"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.BAT.BWG.i"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Backdoor.Win32.Androm"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Alcaul.e"
+   },
+   {
+    "Zone": "Red",
+    "Threat": "Email-Worm.Win32.Alcaul.ak"
+   }
+  ]
+ }
+}

@@ -1,0 +1,42 @@
+{
+ "Zone": "Green",
+ "DomainGeneralInfo": {
+  "FilesCount": 1000,
+  "UrlsCount": 100000,
+  "HitsCount": 10000000,
+  "Domain": "kaspersky.ru",
+  "Ipv4Count": 87,
+  "Categories": [
+   "CATEGORY_INFORMATION_TECHNOLOGIES",
+   "CATEGORY_INFORMATIONSECURITY"
+  ],
+  "CategoriesWithZone": [
+   {
+    "Name": "CATEGORY_INFORMATION_TECHNOLOGIES",
+    "Zone": "Grey"
+   },
+   {
+    "Name": "CATEGORY_INFORMATIONSECURITY",
+    "Zone": "Grey"
+   }
+  ]
+ },
+ "DomainWhoIsInfo": {
+  "DomainName": "kaspersky.ru",
+  "Created": "1998-12-24T21:00:00Z",
+  "Expires": "2026-12-30T21:00:00Z",
+  "NameServers": [
+   "ns1.kasperskylabs.net",
+   "ns2.kasperskylabs.net",
+   "ns3.kasperskylabs.net"
+  ],
+  "Registrar": {
+   "Info": "RU-CENTER-RU"
+  },
+  "DomainStatus": [
+   "registered",
+   "delegated",
+   "verified"
+  ]
+ }
+}

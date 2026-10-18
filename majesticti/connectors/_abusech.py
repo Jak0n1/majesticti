@@ -1,7 +1,7 @@
 """Shared base for abuse.ch APIs (URLhaus, MalwareBazaar, ThreatFox): one Auth-Key for all.
 
-⚠ Written from the public API documentation; verify with recorded responses
-(scripts/record_fixture.py) once a key is available.
+Verified with recorded responses: the Auth-Key header is accepted by all three APIs, and
+"not found" is `no_results` (URLhaus), `no_result` (ThreatFox), `hash_not_found` (MalwareBazaar).
 """
 
 from typing import ClassVar

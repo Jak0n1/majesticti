@@ -1,0 +1,28 @@
+{
+ "query_status": "ok",
+ "data": [
+  {
+   "id": "1972656",
+   "ioc": "https://g94.9win.cyou/mr/",
+   "threat_type": "botnet_cc",
+   "threat_type_desc": "Indicator that identifies a botnet command&control server (C&C)",
+   "ioc_type": "url",
+   "ioc_type_desc": "URL that is used for botnet Command&control (C&C)",
+   "malware": "win.vidar",
+   "malware_printable": "Vidar",
+   "malware_alias": null,
+   "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/win.vidar",
+   "confidence_level": 100,
+   "is_compromised": true,
+   "first_seen": "2026-10-18 11:35:48 UTC",
+   "last_seen": null,
+   "reference": null,
+   "reporter": "crep1x",
+   "sightings": 1,
+   "tags": [
+    "vidar"
+   ],
+   "malware_samples": []
+  }
+ ]
+}

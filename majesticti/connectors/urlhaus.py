@@ -1,7 +1,7 @@
 """URLhaus (abuse.ch) — malware distribution URLs, hosts and payloads.
 
 API: POST https://urlhaus-api.abuse.ch/v1/{url,host,payload}/ (form data), header Auth-Key.
-⚠ Based on documentation; verify with recorded responses.
+Verified with recorded responses (tests/fixtures/urlhaus/).
 """
 
 from typing import Any
@@ -111,16 +111,20 @@ class UrlhausConnector(AbuseChConnector):
 
     def _payload(self, ioc: Ioc, data: dict[str, Any]) -> SourceResult:
         urls = data.get("urls") or []
+        # file_type is often "unknown"; `magika` (content-based detection) is then more useful.
+        file_type = data.get("file_type")
+        if file_type in (None, "", "unknown"):
+            file_type = data.get("magika") or file_type
         return self.result(
             ioc,
             SourceVerdict.MALICIOUS,
             summary=(
-                f"{data.get('signature') or 'payload'} · {data.get('file_type') or '—'} · "
+                f"{data.get('signature') or 'payload'} · {file_type or '—'} · "
                 f"впервые {str(data.get('firstseen') or '—')[:10]}"
             ),
             details={
                 "signature": data.get("signature"),
-                "file_type": data.get("file_type"),
+                "file_type": file_type,
                 "file_size": data.get("file_size"),
                 "firstseen": data.get("firstseen"),
                 "lastseen": data.get("lastseen"),

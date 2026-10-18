@@ -256,30 +256,56 @@ async def test_rdap_bootstrap_download(
     assert route.call_count == 1  # cached for a day
 
 
-# --- URLhaus (doc-based) -----------------------------------------------------------------
+# --- Real IOCs from the recorded responses (2026-10-18) ------------------------------------
+
+EICAR = "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+UNKNOWN_SHA = "0" * 63 + "1"
+URLHAUS_URL = "http://210.208.110.21:43957/i"
+URLHAUS_IP = "210.208.110.21"
+URLHAUS_PAYLOAD = "9fb4f16cfab9a9a277d18c537a9eb1f8e91f28466daa4a4e2285756649f40dfe"
+MB_SHA = "6e3a2ed562c0ea2e258556f2cff109b6f8a0f08f5a1d7cb6226f0c5ac9b9d728"
+MB_MD5 = "49136c8e451175b66e1e16f46ffbb401"
+TF_DOMAIN = "bociljp.xyz"  # ClearFake in ThreatFox, Green zone in OpenTIP
+TF_IP = "193.233.75.115"  # stored in ThreatFox as ip:port
+TF_URL = "https://g94.9win.cyou/mr/"
+TF_SHA = "35c51e94327280ce3f6b3d6814d27f8024fa332309e440ed30adcf70da067152"  # AMOS payload
+TF_MD5 = "019a454a178d7c22cb9770d5722c1873"  # ValleyRAT sample with a linked C2
 
 
-def test_urlhaus_parse() -> None:
+# --- URLhaus (recorded) ----------------------------------------------------------------------
+
+
+def test_urlhaus_recorded() -> None:
     c = UrlhausConnector(api_key=KEY)
-    url = c.parse(
-        ioc("http://update-check.xyz/payload.bin", IocType.URL), load("urlhaus", "doc_url_ok")
-    )
-    assert url.verdict is SourceVerdict.MALICIOUS and url.tags == ["elf", "mozi"]
-    assert url.related[0].value == SHA and url.evidence_url
-    host = c.parse(ioc("update-check.xyz", IocType.DOMAIN), load("urlhaus", "doc_host_ok"))
+    url = c.parse(ioc(URLHAUS_URL, IocType.URL), load("urlhaus", "url_online"))
+    assert url.verdict is SourceVerdict.MALICIOUS and "online" in url.summary
+    assert url.related[0].kind == "file"
+    assert url.evidence_url == "https://urlhaus.abuse.ch/url/3951854/"
+    host = c.parse(ioc(URLHAUS_IP, IocType.IPV4), load("urlhaus", "host_ip"))
     assert host.verdict is SourceVerdict.MALICIOUS and host.details["online"] == 1
-    assert len(host.related) == 2
-    offline = load("urlhaus", "doc_host_ok")
-    for u in offline["urls"]:
-        u["url_status"] = "offline"
-    offline_result = c.parse(ioc("update-check.xyz", IocType.DOMAIN), offline)
-    assert offline_result.verdict is SourceVerdict.SUSPICIOUS
-    payload = c.parse(ioc(SHA, IocType.SHA256), load("urlhaus", "doc_payload_ok"))
-    assert payload.verdict is SourceVerdict.MALICIOUS and "WannaCry" in payload.summary
-    none = c.parse(ioc("x.ru", IocType.DOMAIN), load("urlhaus", "doc_no_results"))
-    assert none.verdict is SourceVerdict.NOT_FOUND
+    assert "Mozi" in host.tags and len(host.related) == 10  # MAX_RELATED of 22
+    payload = c.parse(ioc(URLHAUS_PAYLOAD, IocType.SHA256), load("urlhaus", "payload_ok"))
+    assert payload.verdict is SourceVerdict.MALICIOUS
+    assert payload.details["file_type"] == "jar"  # file_type "unknown" → magika
+    assert [r.kind for r in payload.related] == ["url"]
+    for name, value, kind in [
+        ("host_not_found", "kaspersky.ru", IocType.DOMAIN),
+        ("url_not_found", "https://kaspersky.ru/", IocType.URL),
+        ("payload_sha256", MB_SHA, IocType.SHA256),
+    ]:
+        assert c.parse(ioc(value, kind), load("urlhaus", name)).verdict is SourceVerdict.NOT_FOUND
     bad = c.parse(ioc("x.ru", IocType.DOMAIN), {"query_status": "invalid_host"})
     assert bad.verdict is SourceVerdict.ERROR
+
+
+def test_urlhaus_offline_only_host_is_suspicious() -> None:
+    """Honeypots log example.com as a download target: only offline URLs → suspicious, not
+    malicious. The user's allowlist is the way to silence such hosts."""
+    result = UrlhausConnector(api_key=KEY).parse(
+        ioc("example.com", IocType.DOMAIN), load("urlhaus", "host_offline_only")
+    )
+    assert result.verdict is SourceVerdict.SUSPICIOUS and result.details["online"] == 0
+    assert "honeypot" in result.tags
 
 
 @respx.mock
@@ -304,30 +330,70 @@ async def test_urlhaus_requests(client: httpx.AsyncClient) -> None:
     assert form("payload") == {"md5_hash": [MD5]}
 
 
-# --- MalwareBazaar (doc-based) -----------------------------------------------------------
+# --- MalwareBazaar (recorded) ----------------------------------------------------------------
 
 
 @respx.mock
 async def test_malwarebazaar(client: httpx.AsyncClient) -> None:
     route = respx.post("https://mb-api.abuse.ch/api/v1/").mock(
-        return_value=httpx.Response(200, json=load("malwarebazaar", "doc_ok"))
+        return_value=httpx.Response(200, json=load("malwarebazaar", "md5_ok"))
     )
     c = MalwareBazaarConnector(api_key=KEY)
-    result = await c.lookup(ioc(MD5, IocType.MD5), client)
-    assert result.verdict is SourceVerdict.MALICIOUS and "WannaCry" in result.summary
-    assert result.evidence_url == f"https://bazaar.abuse.ch/sample/{SHA}/"
+    result = await c.lookup(ioc(MB_MD5, IocType.MD5), client)
+    assert result.verdict is SourceVerdict.MALICIOUS
+    # The honeypot upload is named after its own hash: not repeated in the summary.
+    assert result.summary == "malware · sh · впервые 2026-10-18"
+    assert result.details["sha256"] == MB_SHA and "honeypot" in result.tags
+    assert result.evidence_url == f"https://bazaar.abuse.ch/sample/{MB_SHA}/"
     form = parse_qs(route.calls.last.request.content.decode())
-    assert form == {"query": ["get_info"], "hash": [MD5]}
-    missing = c.parse(ioc(MD5, IocType.MD5), load("malwarebazaar", "doc_hash_not_found"))
+    assert form == {"query": ["get_info"], "hash": [MB_MD5]}
+    by_sha = c.parse(ioc(MB_SHA, IocType.SHA256), load("malwarebazaar", "sha256_ok"))
+    assert by_sha.details == result.details
+    missing = c.parse(ioc(UNKNOWN_SHA, IocType.SHA256), load("malwarebazaar", "not_found"))
     assert missing.verdict is SourceVerdict.NOT_FOUND
     illegal = c.parse(ioc(MD5, IocType.MD5), {"query_status": "illegal_hash"})
     assert illegal.verdict is SourceVerdict.ERROR
 
 
-# --- ThreatFox (doc-based) ----------------------------------------------------------------
+# --- ThreatFox (recorded + one synthetic file for matching rules) ----------------------------
 
 
-def test_threatfox_parse() -> None:
+def test_threatfox_recorded() -> None:
+    c = ThreatFoxConnector(api_key=KEY)
+    domain = c.parse(ioc(TF_DOMAIN, IocType.DOMAIN), load("threatfox", "domain_ok"))
+    assert domain.verdict is SourceVerdict.MALICIOUS and "ClearFake" in domain.summary
+    ip = c.parse(ioc(TF_IP, IocType.IPV4), load("threatfox", "ip_port"))
+    assert ip.verdict is SourceVerdict.MALICIOUS and ip.details["confidence"] == 75
+    url = c.parse(ioc(TF_URL, IocType.URL), load("threatfox", "url_ok"))
+    assert url.verdict is SourceVerdict.MALICIOUS and url.details["malware"] == ["Vidar"]
+    none = c.parse(ioc("example.com", IocType.DOMAIN), load("threatfox", "not_found"))
+    assert none.verdict is SourceVerdict.NOT_FOUND
+
+
+def test_threatfox_hash_is_an_ioc_and_a_sample() -> None:
+    """A hash is looked up as an IOC itself (search_ioc) and as a sample (search_hash)."""
+    c = ThreatFoxConnector(api_key=KEY)
+    payload = c.parse(ioc(TF_SHA, IocType.SHA256), load("threatfox", "hash_ok"))
+    assert payload.verdict is SourceVerdict.MALICIOUS and "AMOS" in payload.summary
+    assert payload.related == []
+    sample = c.parse(ioc(TF_MD5, IocType.MD5), load("threatfox", "hash_with_c2"))
+    assert sample.verdict is SourceVerdict.MALICIOUS and "ValleyRAT" in sample.summary
+    assert [(r.value, r.kind) for r in sample.related] == [("47.76.205.190:443", "ip:port")]
+    # Only linked C2s known: they still prove the sample malicious.
+    linked_only = load("threatfox", "hash_with_c2")
+    linked_only["search_ioc"] = load("threatfox", "not_found")
+    assert c.parse(ioc(TF_MD5, IocType.MD5), linked_only).verdict is SourceVerdict.MALICIOUS
+    missing = c.parse(ioc(UNKNOWN_SHA, IocType.SHA256), load("threatfox", "hash_not_found"))
+    assert missing.verdict is SourceVerdict.NOT_FOUND
+    broken = {
+        "search_ioc": {"query_status": "ok", "data": []},
+        "search_hash": {"query_status": "x"},
+    }
+    assert c.parse(ioc(TF_SHA, IocType.SHA256), broken).verdict is SourceVerdict.ERROR
+
+
+def test_threatfox_matching_rules() -> None:
+    """Synthetic: search_ioc returns partial matches; only exact ones (or ip:port) count."""
     c = ThreatFoxConnector(api_key=KEY)
     data = load("threatfox", "doc_search_ioc_ok")
     ip = c.parse(ioc("77.91.124.20", IocType.IPV4), data)
@@ -336,11 +402,6 @@ def test_threatfox_parse() -> None:
     low = c.parse(ioc("77.91.124.200", IocType.IPV4), data)
     assert low.verdict is SourceVerdict.SUSPICIOUS  # confidence 50
     assert c.parse(ioc("other.ru", IocType.DOMAIN), data).verdict is SourceVerdict.NOT_FOUND
-    sample = c.parse(ioc(SHA, IocType.SHA256), load("threatfox", "doc_search_hash_ok"))
-    assert sample.verdict is SourceVerdict.MALICIOUS
-    assert [r.value for r in sample.related] == ["c2-relay.top"]
-    none = c.parse(ioc("x.ru", IocType.DOMAIN), load("threatfox", "doc_no_result"))
-    assert none.verdict is SourceVerdict.NOT_FOUND
     weird = c.parse(ioc("x.ru", IocType.DOMAIN), {"query_status": "x"})
     assert weird.verdict is SourceVerdict.ERROR
 
@@ -352,35 +413,60 @@ async def test_threatfox_requests(client: httpx.AsyncClient) -> None:
     )
     c = ThreatFoxConnector(api_key=KEY)
     await c.lookup(ioc("evil.ru", IocType.DOMAIN), client)
-    assert json.loads(route.calls.last.request.content) == {
-        "query": "search_ioc",
-        "search_term": "evil.ru",
-    }
-    await c.lookup(ioc(SHA, IocType.SHA256), client)
-    assert json.loads(route.calls.last.request.content) == {"query": "search_hash", "hash": SHA}
+    assert [json.loads(call.request.content) for call in route.calls] == [
+        {"query": "search_ioc", "search_term": "evil.ru"}
+    ]
+    result = await c.lookup(ioc(SHA, IocType.SHA256), client)
+    assert result.verdict is SourceVerdict.NOT_FOUND
+    assert [json.loads(call.request.content) for call in route.calls[1:]] == [
+        {"query": "search_ioc", "search_term": SHA},
+        {"query": "search_hash", "hash": SHA},
+    ]
 
 
-# --- OpenTIP (doc-based) ------------------------------------------------------------------
+# --- OpenTIP (recorded + synthetic Orange/Yellow with related objects) -----------------------
 
 
-def test_opentip_zones() -> None:
+def test_opentip_recorded() -> None:
     c = OpenTipConnector(api_key=KEY)
-    red = c.parse(ioc(SHA, IocType.SHA256), load("opentip", "doc_hash_red"))
-    assert red.verdict is SourceVerdict.MALICIOUS and red.summary == "Красная зона: Malware"
-    assert red.related[0].value == "drop.evil.top/wc.exe"
+    red = c.parse(ioc(EICAR, IocType.SHA256), load("opentip", "hash_red"))
+    assert red.verdict is SourceVerdict.MALICIOUS
+    assert red.summary.startswith("Красная зона: Malware · ")
+    assert red.summary.endswith(" и ещё 46") and "EICAR-Test-File" in red.details["detections"]
+    assert red.related == []  # DetectionsInfo entries are not related objects
+    ip = c.parse(ioc(TF_IP, IocType.IPV4), load("opentip", "ip"))
+    assert ip.verdict is SourceVerdict.MALICIOUS and ip.summary == "Красная зона"  # "known" hidden
+    assert ip.details["status"] == "known"
+    url = c.parse(ioc(TF_URL, IocType.URL), load("opentip", "url"))
+    assert url.verdict is SourceVerdict.UNRATED and url.summary == "Серая зона"
+    known = c.parse(ioc("kaspersky.ru", IocType.DOMAIN), load("opentip", "domain_known"))
+    assert known.verdict is SourceVerdict.BENIGN
+    assert known.summary == "Зелёная зона · information technologies, informationsecurity"
+    assert c.parse(ioc(TF_SHA, IocType.SHA256), None).verdict is SourceVerdict.NOT_FOUND
+
+
+def test_opentip_green_does_not_override_threatfox() -> None:
+    """Real case: a fresh ClearFake domain is Green in OpenTIP and malicious in ThreatFox."""
+    domain = ioc(TF_DOMAIN, IocType.DOMAIN)
+    green = OpenTipConnector(api_key=KEY).parse(domain, load("opentip", "domain_green"))
+    tf = ThreatFoxConnector(api_key=KEY).parse(domain, load("threatfox", "domain_ok"))
+    assert green.verdict is SourceVerdict.BENIGN
+    agg = aggregate(domain, [green, tf])
+    assert agg.verdict is AggregateVerdict.MALICIOUS and agg.conflict
+
+
+def test_opentip_synthetic_zones() -> None:
+    c = OpenTipConnector(api_key=KEY)
     orange = c.parse(ioc("update-check.xyz", IocType.DOMAIN), load("opentip", "doc_domain_orange"))
     assert orange.verdict is SourceVerdict.SUSPICIOUS and orange.tags == ["untrusted"]
     assert [(r.value, r.verdict) for r in orange.related] == [
         ("185.244.25.11", SourceVerdict.MALICIOUS),
         ("8.8.8.8", SourceVerdict.BENIGN),
     ]
-    grey = c.parse(ioc("94.232.41.105", IocType.IPV4), load("opentip", "doc_ip_grey"))
-    assert grey.verdict is SourceVerdict.UNRATED and grey.summary == "Серая зона: Known"
     yellow = c.parse(
         ioc("http://ads.example-cdn.net/x", IocType.URL), load("opentip", "doc_url_yellow")
     )
-    assert yellow.tags == ["adware/riskware"] and yellow.details["categories"] == ["Adware"]
-    assert c.parse(ioc(SHA, IocType.SHA256), None).verdict is SourceVerdict.NOT_FOUND
+    assert yellow.tags == ["adware/riskware"] and yellow.details["categories"] == ["adware"]
 
 
 def test_opentip_unknown_zone_is_logged(caplog: pytest.LogCaptureFixture) -> None:
@@ -402,7 +488,7 @@ def test_opentip_related_red_does_not_make_ioc_malicious() -> None:
 @respx.mock
 async def test_opentip_requests(client: httpx.AsyncClient) -> None:
     route = respx.get("https://opentip.kaspersky.com/api/v1/search/hash").mock(
-        return_value=httpx.Response(404)
+        return_value=httpx.Response(404)  # what OpenTIP returns for an unknown object
     )
     c = OpenTipConnector(api_key=KEY, daily_limit=100)
     result = await c.lookup(ioc(MD5, IocType.MD5), client)
@@ -411,6 +497,16 @@ async def test_opentip_requests(client: httpx.AsyncClient) -> None:
     assert request.headers["x-api-key"] == KEY and request.url.params["request"] == MD5
     assert c.cache_ttl_for(ioc(MD5, IocType.MD5)) == timedelta(hours=72)
     assert c.cache_ttl_for(ioc("x.ru", IocType.DOMAIN)) == timedelta(hours=24)
+    # The real body is JSON served as text/plain.
+    respx.get("https://opentip.kaspersky.com/api/v1/search/domain").mock(
+        return_value=httpx.Response(
+            200,
+            text=json.dumps(load("opentip", "domain_known")),
+            headers={"content-type": "text/plain; charset=utf-8"},
+        )
+    )
+    known = await c.lookup(ioc("kaspersky.ru", IocType.DOMAIN), client)
+    assert known.verdict is SourceVerdict.BENIGN
     respx.get("https://opentip.kaspersky.com/api/v1/search/ip").mock(
         return_value=httpx.Response(403)
     )
@@ -418,26 +514,38 @@ async def test_opentip_requests(client: httpx.AsyncClient) -> None:
     assert denied.details["error"] == "auth"
 
 
-# --- OTX (doc-based) ----------------------------------------------------------------------
+# --- OTX (recorded) ----------------------------------------------------------------------------
 
 
-def test_otx_parse() -> None:
+def test_otx_recorded() -> None:
     c = OtxConnector(api_key=KEY)
-    hit = c.parse(ioc("77.91.124.20", IocType.IPV4), load("otx", "doc_pulses"))
-    assert hit.verdict is SourceVerdict.SUSPICIOUS
-    assert hit.tags == ["RedLine Stealer", "TA-Example"]
-    assert hit.evidence_url == "https://otx.alienvault.com/indicator/ip/77.91.124.20"
-    white = c.parse(ioc("google.com", IocType.DOMAIN), load("otx", "doc_whitelisted"))
-    assert white.verdict is SourceVerdict.BENIGN
-    empty = c.parse(ioc("nothing-here.ru", IocType.DOMAIN), load("otx", "doc_empty"))
-    assert empty.verdict is SourceVerdict.NOT_FOUND
+    eicar = c.parse(ioc(EICAR, IocType.SHA256), load("otx", "hash_eicar"))
+    assert eicar.verdict is SourceVerdict.SUSPICIOUS  # medium trust: never malicious alone
+    assert eicar.details["pulse_count"] == 50 and "Упоминается в 50 pulse(s)" in eicar.summary
+    # Families are free text: top-5 by frequency become tags, "" and "Unknown" are dropped.
+    assert len(eicar.tags) <= 5 + len(eicar.details["adversaries"])
+    assert "" not in eicar.tags and "Unknown" not in eicar.details["adversaries"]
+    assert eicar.evidence_url == f"https://otx.alienvault.com/indicator/file/{EICAR}"
+    for name, value, kind in [
+        ("domain_whitelisted", "google.com", IocType.DOMAIN),
+        ("ip_whitelisted", "8.8.8.8", IocType.IPV4),
+    ]:
+        assert c.parse(ioc(value, kind), load("otx", name)).verdict is SourceVerdict.BENIGN
+    # Fresh IOCs are not in any pulse yet: OTX answers 200 with pulse_info.count = 0.
+    for name, value, kind in [
+        ("ip", TF_IP, IocType.IPV4),
+        ("domain", TF_DOMAIN, IocType.DOMAIN),
+        ("url", TF_URL, IocType.URL),
+        ("hash_unknown", UNKNOWN_SHA, IocType.SHA256),
+    ]:
+        assert c.parse(ioc(value, kind), load("otx", name)).verdict is SourceVerdict.NOT_FOUND
     assert c.parse(ioc("x.ru", IocType.DOMAIN), None).verdict is SourceVerdict.NOT_FOUND
 
 
 @respx.mock
 async def test_otx_requests(client: httpx.AsyncClient) -> None:
     api = "https://otx.alienvault.com/api/v1/indicators"
-    empty = httpx.Response(200, json=load("otx", "doc_empty"))
+    empty = httpx.Response(200, json=load("otx", "domain"))
     routes = [
         respx.get(f"{api}/domain/evil.ru/general").mock(return_value=empty),
         respx.get(f"{api}/hostname/mail.evil.ru/general").mock(return_value=empty),

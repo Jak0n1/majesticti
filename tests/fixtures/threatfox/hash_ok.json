@@ -1,0 +1,38 @@
+{
+ "search_ioc": {
+  "query_status": "ok",
+  "data": [
+   {
+    "id": "1972657",
+    "ioc": "35c51e94327280ce3f6b3d6814d27f8024fa332309e440ed30adcf70da067152",
+    "threat_type": "payload",
+    "threat_type_desc": "Indicator that identifies a malware sample (payload)",
+    "ioc_type": "sha256_hash",
+    "ioc_type_desc": "SHA256 hash of a malware sample (payload)",
+    "malware": "osx.amos",
+    "malware_printable": "AMOS",
+    "malware_alias": "Atomic macOS Stealer",
+    "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/osx.amos",
+    "confidence_level": 100,
+    "is_compromised": false,
+    "first_seen": "2026-10-18 11:38:29 UTC",
+    "last_seen": null,
+    "reference": "https://www.virustotal.com/gui/file/35c51e94327280ce3f6b3d6814d27f8024fa332309e440ed30adcf70da067152",
+    "reporter": "c4ffeine",
+    "sightings": 1,
+    "tags": [
+     "AMOS",
+     "ClickFix",
+     "Foxveil",
+     "frame",
+     "macOS"
+    ],
+    "malware_samples": []
+   }
+  ]
+ },
+ "search_hash": {
+  "query_status": "no_result",
+  "data": "Your search did not yield any results"
+ }
+}

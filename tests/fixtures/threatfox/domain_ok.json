@@ -1,0 +1,28 @@
+{
+ "query_status": "ok",
+ "data": [
+  {
+   "id": "1972658",
+   "ioc": "bociljp.xyz",
+   "threat_type": "payload_delivery",
+   "threat_type_desc": "Indicator that identifies a malware distribution server (payload delivery)",
+   "ioc_type": "domain",
+   "ioc_type_desc": "Domain name that delivers a malware payload",
+   "malware": "js.clearfake",
+   "malware_printable": "ClearFake",
+   "malware_alias": null,
+   "malware_malpedia": "https://malpedia.caad.fkie.fraunhofer.de/details/js.clearfake",
+   "confidence_level": 100,
+   "is_compromised": false,
+   "first_seen": "2026-10-18 11:38:50 UTC",
+   "last_seen": null,
+   "reference": null,
+   "reporter": "threatcat_ch",
+   "sightings": 1,
+   "tags": [
+    "ClearFake"
+   ],
+   "malware_samples": []
+  }
+ ]
+}

@@ -1,0 +1,28 @@
+{
+ "query_status": "ok",
+ "md5_hash": "7a816392e45cf7e1aad0f31553b84031",
+ "sha256_hash": "9fb4f16cfab9a9a277d18c537a9eb1f8e91f28466daa4a4e2285756649f40dfe",
+ "file_type": "unknown",
+ "file_size": "63004",
+ "signature": null,
+ "firstseen": "2026-10-18 11:45:59",
+ "lastseen": null,
+ "url_count": "1",
+ "urlhaus_download": "https://urlhaus-api.abuse.ch/v1/download/9fb4f16cfab9a9a277d18c537a9eb1f8e91f28466daa4a4e2285756649f40dfe/",
+ "virustotal": null,
+ "imphash": null,
+ "ssdeep": "1536:40d4S2QAmlP6UUyfhn59pdFt5mPBwz5MS:3d4S2pOPz9Ftk+z5MS",
+ "tlsh": "T1E553E0456AC8D636D263443D3B448773FE3A4BE0D199B21F39B080C61A0BCAEA7578",
+ "magika": "jar",
+ "urls": [
+  {
+   "url_id": "3917219",
+   "url": "https://198-macros.com/198-Macros-Cracked-v1.4.0.jar",
+   "url_status": "online",
+   "urlhaus_reference": "https://urlhaus.abuse.ch/url/3917219/",
+   "filename": "198-Macros-Cracked-v1.4.0.jar",
+   "firstseen": "2026-10-18",
+   "lastseen": null
+  }
+ ]
+}

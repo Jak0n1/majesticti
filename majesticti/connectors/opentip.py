@@ -1,10 +1,11 @@
 """Kaspersky OpenTIP (TZ §5.6). Free token with a daily request limit.
 
 API: GET https://opentip.kaspersky.com/api/v1/search/{hash|ip|domain|url}?request=…,
-header x-api-key. Every object gets a zone (Red/Orange/Yellow/Grey[/Green]); related
+header x-api-key. Every object gets a zone (Red/Orange/Yellow/Grey/Green); related
 objects carry their own zones and never affect the checked IOC's verdict (TZ F-VD-10).
-⚠ Based on documentation; exact field names and the "not found" response must be
-verified with recorded responses (TZ §13, question 3a).
+Verified with recorded responses (tests/fixtures/opentip/): an unknown object is HTTP 404,
+the body is JSON served as text/plain, the free tier returns no related-object lists.
+Green is a source-level "clean"; it only feeds conflict detection (see core/verdict.py).
 """
 
 import logging
@@ -21,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 API = "https://opentip.kaspersky.com/api/v1/search"
 MAX_RELATED = 20
+MAX_DETECTIONS = 3
+# Statuses that say nothing beyond the zone itself (IpGeneralInfo.Status is "known").
+_TRIVIAL_STATUSES = frozenset({"known", "unknown"})
 
 ZONES: dict[str, tuple[SourceVerdict, str, str | None]] = {
     # zone: (verdict, Russian name, tag)
@@ -29,7 +33,7 @@ ZONES: dict[str, tuple[SourceVerdict, str, str | None]] = {
     "yellow": (SourceVerdict.SUSPICIOUS, "Жёлтая", "adware/riskware"),
     "grey": (SourceVerdict.UNRATED, "Серая", None),
     "gray": (SourceVerdict.UNRATED, "Серая", None),
-    "green": (SourceVerdict.BENIGN, "Зелёная", None),  # not in docs we saw; handled anyway
+    "green": (SourceVerdict.BENIGN, "Зелёная", None),  # seen even on fresh ClearFake domains
 }
 _SEARCH_KIND = {
     IocType.MD5: "hash",
@@ -44,6 +48,11 @@ _ID_KEYS = ("Ip", "Domain", "Url", "Host", "Sha256", "Md5", "Sha1")
 
 def _zone(value: object) -> tuple[SourceVerdict, str, str | None] | None:
     return ZONES.get(str(value).strip().lower()) if value else None
+
+
+def _category(value: object) -> str:
+    """CATEGORY_INFORMATION_TECHNOLOGIES → information technologies."""
+    return str(value).removeprefix("CATEGORY_").replace("_", " ").lower()
 
 
 class OpenTipConnector(ApiConnector):
@@ -90,9 +99,25 @@ class OpenTipConnector(ApiConnector):
         )
         status = general.get("FileStatus") or general.get("Status")
         categories = [
-            c.get("Name", c) if isinstance(c, dict) else c for c in general.get("Categories") or []
+            _category(c.get("Name", c) if isinstance(c, dict) else c)
+            for c in general.get("Categories") or []
         ]
-        summary = f"{zone_name} зона" + (f": {status}" if status else "")
+        detections = list(
+            dict.fromkeys(
+                str(d["DetectionName"])
+                for d in data.get("DetectionsInfo") or []
+                if isinstance(d, dict) and d.get("DetectionName")
+            )
+        )
+        summary = f"{zone_name} зона"
+        if status and str(status).lower() not in _TRIVIAL_STATUSES:
+            summary += f": {status}"
+        if detections:
+            more = len(detections) - MAX_DETECTIONS
+            summary += " · " + ", ".join(detections[:MAX_DETECTIONS])
+            summary += f" и ещё {more}" if more > 0 else ""
+        if categories:
+            summary += " · " + ", ".join(categories)
         return self.result(
             ioc,
             verdict,
@@ -101,6 +126,7 @@ class OpenTipConnector(ApiConnector):
                 "zone": raw_zone,
                 "status": status,
                 "categories": categories,
+                "detections": detections,
                 "general": general,
             },
             tags=[tag] if tag else [],
