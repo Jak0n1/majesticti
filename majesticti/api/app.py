@@ -4,6 +4,7 @@ Run:  uvicorn majesticti.api:create_app --factory   (or `mti serve`)
 Docs: /docs (OpenAPI, TZ F-API-2)
 """
 
+import asyncio
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -28,6 +29,7 @@ from majesticti.core.orchestrator import Orchestrator
 from majesticti.db.engine import make_engine, make_sessionmaker, upgrade
 from majesticti.db.repo import HistoryRepo, SqlCache, SqlQuota
 from majesticti.log import setup_logging
+from majesticti.maintenance import housekeeping_loop
 from majesticti.reports import ReportRepo, ReportsConnector
 from majesticti.service import CheckService
 from majesticti.web.routes import router as web_router
@@ -89,9 +91,14 @@ def create_app(
                     limiter=LoginLimiter(),
                     reports=reports,
                 )
+                cleanup = asyncio.create_task(
+                    housekeeping_loop(history, cache, history_days=settings.history_days)
+                )
                 try:
                     yield
                 finally:
+                    cleanup.cancel()
+                    await asyncio.gather(cleanup, return_exceptions=True)
                     await registry.aclose()  # before the HTTP client closes
         finally:
             await engine.dispose()

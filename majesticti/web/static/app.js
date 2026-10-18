@@ -279,6 +279,7 @@
         h("span", { class: "spacer" }),
         state.iocs.length ? h("a", { class: "btn small", href: exportBase + "csv", download: "", text: "CSV" }) : null,
         state.iocs.length ? h("a", { class: "btn small", href: exportBase + "json", download: "", text: "JSON" }) : null,
+        state.iocs.length ? h("a", { class: "btn small", href: exportBase + "md", download: "", text: "Markdown", title: "Для вставки в отчёт" }) : null,
         state.iocs.length ? h("button", { type: "button", class: "btn small", text: "Перепроверить без кэша", onclick: recheck }) : null,
         h("button", { type: "button", class: "btn small", text: "Новая проверка", onclick: showInput })),
       dom.progress,
@@ -543,13 +544,15 @@
       return a.position - b.position;
     });
     var rows = [];
+    var fromUrl = app.state.from_url || {};
     items.forEach(function (item) {
       var key = iocKey(item.ioc);
       var open = app.expanded.has(key);
       var a = item.aggregate;
       var waiting = pendingSources(item).length;
       var row = h("tr", { class: "ioc-row", "aria-expanded": open ? "true" : "false", tabindex: "0" },
-        h("td", { class: "ioc", text: item.defanged }),
+        h("td", { class: "ioc" }, item.defanged,
+          fromUrl[item.ioc.value] ? h("span", { class: "from-url", title: defang(fromUrl[item.ioc.value]), text: "хост из URL" }) : null),
         h("td", { class: "col-type", text: T.type[item.ioc.type] }),
         h("td", null, badge(a.verdict, T.agg[a.verdict] + (waiting ? "…" : ""))),
         h("td", null,

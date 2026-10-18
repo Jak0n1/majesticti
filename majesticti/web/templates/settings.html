@@ -37,7 +37,8 @@
 <section class="panel">
   <h2>Параметры</h2>
   <dl class="kv">
-    <dt>История проверок</dt><dd>{{ 'сохраняется' if settings.history_enabled else 'выключена (MTI_HISTORY_ENABLED=false)' }}</dd>
+    <dt>История проверок</dt><dd>{{ 'сохраняется' if settings.history_enabled else 'выключена (MTI_HISTORY_ENABLED=false)' }}{% if settings.history_enabled %}, {{ 'хранится ' ~ settings.history_days ~ ' дн.' if settings.history_days else 'хранится бессрочно' }}{% endif %}</dd>
+    <dt>Хосты из URL</dt><dd>{{ 'проверяются отдельно' if settings.check_url_hosts else 'не проверяются (MTI_CHECK_URL_HOSTS=false)' }}</dd>
     <dt>Индикаторов за проверку</dt><dd>до {{ settings.max_iocs_per_check }}</dd>
     <dt>Таймаут источника</dt><dd>{{ settings.source_timeout | round(1) }} с</dd>
     <dt>Allowlist</dt><dd>{{ 'задан' if settings.allowlist_path else 'не задан (MTI_ALLOWLIST_PATH)' }}</dd>

@@ -31,6 +31,8 @@ class InputTooLargeError(ValueError):
 class ExtractionResult(BaseModel):
     iocs: list[Ioc] = Field(default_factory=list)
     skipped: list[SkippedIoc] = Field(default_factory=list)
+    # host value → the URL it was taken from (only with url_hosts=True)
+    from_url: dict[str, str] = Field(default_factory=dict)
 
 
 # --- Refang (TZ F-IN-3) ------------------------------------------------------
@@ -277,8 +279,15 @@ def _scan(text: str) -> Iterator[_Found]:
                 yield _Found(m.start(), ioc)
 
 
-def extract(text: str, *, max_iocs: int = DEFAULT_MAX_IOCS) -> ExtractionResult:
-    """Extract, normalize and deduplicate IOCs from arbitrary text."""
+def extract(
+    text: str, *, max_iocs: int = DEFAULT_MAX_IOCS, url_hosts: bool = False
+) -> ExtractionResult:
+    """Extract, normalize and deduplicate IOCs from arbitrary text.
+
+    With `url_hosts`, the host of every URL is checked too (placed right after its URL),
+    unless the text already has it: a URL can be unknown while its domain is a known C2.
+    Hosts follow the same rules (no private addresses, counted against `max_iocs`).
+    """
     if len(text.encode("utf-8")) > MAX_INPUT_BYTES:
         raise InputTooLargeError(f"input exceeds {MAX_INPUT_BYTES} bytes")
 
@@ -298,4 +307,29 @@ def extract(text: str, *, max_iocs: int = DEFAULT_MAX_IOCS) -> ExtractionResult:
             result.skipped.append(
                 SkippedIoc(value=item.value, type=item.type, reason=SkipReason.LIMIT)
             )
+    if url_hosts:
+        _add_url_hosts(result, seen, max_iocs)
     return result
+
+
+def _add_url_hosts(result: ExtractionResult, seen: set[tuple[str, IocType]], max_iocs: int) -> None:
+    ordered: list[Ioc] = []
+    for ioc in result.iocs:
+        ordered.append(ioc)
+        if ioc.type is not IocType.URL:
+            continue
+        host = urlsplit(ioc.value).hostname or ""
+        # Same rules as typed-in text; private or file-like hosts are silently left out.
+        for found in extract(host, max_iocs=1).iocs:
+            key = (found.value, found.type)
+            if key in seen:
+                continue
+            seen.add(key)
+            if len(result.iocs) + len(result.from_url) < max_iocs:
+                ordered.append(found)
+                result.from_url[found.value] = ioc.value
+            else:
+                result.skipped.append(
+                    SkippedIoc(value=found.value, type=found.type, reason=SkipReason.LIMIT)
+                )
+    result.iocs = ordered

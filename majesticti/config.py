@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     max_iocs_per_check: int = Field(default=100, ge=1, le=10_000)
     source_timeout: float = Field(default=10.0, gt=0)
     history_enabled: bool = True
+    history_days: int = Field(default=90, ge=0)  # checks older than this are deleted; 0 = keep
+    # Check the host of every URL too (one more lookup per URL in each source)
+    check_url_hosts: bool = True
     allowlist_path: Path | None = None
     proxy: str | None = None  # outgoing HTTP(S) proxy for all sources (TZ F-EN-8)
     disabled_sources: Annotated[frozenset[str], NoDecode] = frozenset()  # "crtsh,rdap"

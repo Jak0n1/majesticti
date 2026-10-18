@@ -64,9 +64,10 @@ class CheckService:
         private: bool = False,
         user_id: int | None = None,
         username: str | None = None,
+        url_hosts: bool = False,
     ) -> PreparedCheck:
         """Extract IOCs and register the check. Raises InputTooLargeError."""
-        extraction = extract(text, max_iocs=self._max_iocs)
+        extraction = extract(text, max_iocs=self._max_iocs, url_hosts=url_hosts)
         case_tag = (case_tag or "").strip() or None
         prepared = PreparedCheck(
             id=str(uuid.uuid4()),

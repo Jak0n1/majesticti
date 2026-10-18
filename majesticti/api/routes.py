@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from majesticti import __version__
 from majesticti.api.deps import AppContext, Ctx, User, require_user
-from majesticti.api.export import to_csv, to_json
+from majesticti.api.export import to_csv, to_json, to_markdown
 from majesticti.api.runs import CheckRun
 from majesticti.api.schemas import (
     CheckCreated,
@@ -94,6 +94,7 @@ def _run_state(ctx: AppContext, run: CheckRun) -> CheckState:
         status=state,
         expected=run.expected,
         username=p.username,
+        from_url=p.extraction.from_url,
     )
 
 
@@ -166,6 +167,7 @@ async def start_check(body: CheckRequest, ctx: Ctx, user: User) -> CheckCreated:
         private=body.private,
         user_id=user.id if user else None,
         username=user.username if user else None,
+        url_hosts=ctx.settings.check_url_hosts if body.url_hosts is None else body.url_hosts,
     )
     stream = ctx.service.run(prepared, sources=body.sources, use_cache=not body.no_cache)
     run = ctx.registry.start(prepared, stream, ctx.service.plan_size(prepared, body.sources))
@@ -221,15 +223,17 @@ async def stream_check(
 async def export_check(
     check: FoundCheck,
     ctx: Ctx,
-    fmt: Annotated[Literal["csv", "json"], Query(alias="format")] = "csv",
+    fmt: Annotated[Literal["csv", "json", "md"], Query(alias="format")] = "csv",
 ) -> Response:
     state = _check_state(ctx, check)
     filename = f"majesticti-{state.id[:8]}.{fmt}"
-    content, media = (
-        (to_csv(state), "text/csv; charset=utf-8")
-        if fmt == "csv"
-        else (to_json(state), "application/json")
-    )
+    if fmt == "csv":
+        content, media = to_csv(state), "text/csv; charset=utf-8"
+    elif fmt == "md":
+        titles = {c.name: c.title for c in ctx.connectors}
+        content, media = to_markdown(state, titles), "text/markdown; charset=utf-8"
+    else:
+        content, media = to_json(state), "application/json"
     return Response(
         content,
         media_type=media,

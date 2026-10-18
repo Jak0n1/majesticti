@@ -310,6 +310,7 @@ textarea:focus, input:focus, select:focus { border-color: var(--focus); outline:
 .table td.ioc { font-family: var(--mono); word-break: break-all; }
 .table tr.detail > td { background: var(--bg); padding: 14px; }
 .signals { color: var(--suspicious); font-size: 13px; }
+.from-url { display: block; font-family: var(--sans); font-size: 12px; color: var(--muted); }
 .conflict { color: var(--malicious); font-size: 13px; }
 
 /* --- recent / settings ------------------------------------------------------------- */

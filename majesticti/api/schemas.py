@@ -32,6 +32,9 @@ class CheckRequest(BaseModel):
     sources: list[str] | None = Field(default=None, description="only these sources")
     private: bool = Field(default=False, description="do not store in history")
     no_cache: bool = Field(default=False, description="ignore cached answers")
+    url_hosts: bool | None = Field(
+        default=None, description="also check URL hosts (default: MTI_CHECK_URL_HOSTS)"
+    )
 
 
 class CheckCreated(BaseModel):
@@ -67,6 +70,9 @@ class CheckState(BaseModel):
     received: int
     iocs: list[IocState]
     skipped: list[SkippedIoc] = Field(description="known only while the check is in memory")
+    from_url: dict[str, str] = Field(
+        default_factory=dict, description="host → URL it was taken from (in-memory checks)"
+    )
 
 
 class StreamDone(BaseModel):
