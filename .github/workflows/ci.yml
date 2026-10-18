@@ -99,6 +99,11 @@ jobs:
           grep -i '^set-cookie: mti_session=.*secure' headers.txt
           $C -b jar.txt https://ti.test/api/v1/sources | grep -q '"name"'
           test "$($C -o /dev/null -w '%{http_code}' https://ti.test/api/v1/sources)" = "401"
+          # Caddy refuses oversized bodies itself, with the same JSON shape as the app
+          code=$(head -c 8388608 /dev/zero | $C -o caddy413.json -w '%{http_code}' \
+            -X POST https://ti.test/api/v1/check -H 'content-type: application/json' --data-binary @- \
+            || true)  # Caddy may close the connection mid-upload; the status code decides
+          test "$code" = "413" && grep -q '"detail"' caddy413.json
 
       - name: Logs
         if: failure()

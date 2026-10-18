@@ -14,14 +14,22 @@ from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.exceptions import HTTPException
-from starlette.responses import PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from majesticti.core.extract import MAX_INPUT_BYTES
+
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-# The biggest legitimate body is 1 MB of text (check, report) plus JSON framing. The limit
-# matters because FastAPI reads and parses the body before the login check runs: without
-# it anyone who can reach the server could make it buffer gigabytes.
-MAX_BODY_BYTES = 2 * 1024 * 1024
+# The limit matters because FastAPI reads and parses the body before the login check runs:
+# without it anyone who can reach the server could make it buffer gigabytes. The biggest
+# legitimate body is MAX_INPUT_BYTES of text (check, report) as JSON, and JSON escaping can
+# grow it up to 6× (`\u0430` for each byte pair of Cyrillic with ensure_ascii, `\u0001` for
+# control bytes) — Python `requests` escapes non-ASCII by default. deploy/Caddyfile uses the
+# same value (`max_size 7MiB`); tests keep them in sync.
+MAX_BODY_MIB = 7
+MAX_BODY_BYTES = MAX_BODY_MIB * 1024 * 1024
+assert MAX_BODY_BYTES >= 6 * MAX_INPUT_BYTES  # noqa: S101 — import-time sanity check
+TOO_LARGE = f"Слишком большой запрос (больше {MAX_BODY_MIB} МБ)"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 CSP = "; ".join(
@@ -85,12 +93,17 @@ class SecurityMiddleware:
             return
 
         declared = headers.get("content-length")
-        if declared is not None and (not declared.isdigit() or int(declared) > MAX_BODY_BYTES):
-            response = PlainTextResponse("Слишком большой запрос (больше 2 МБ)", 413)
-            await response(scope, receive, send)
-            return
+        if declared is not None:
+            # isdigit() alone accepts "²" and other non-ASCII digits that int() rejects.
+            if not (declared.isascii() and declared.isdigit()):
+                await JSONResponse({"detail": "Неверный Content-Length"}, 400)(scope, receive, send)
+                return
+            if int(declared) > MAX_BODY_BYTES:
+                await JSONResponse({"detail": TOO_LARGE}, 413)(scope, receive, send)
+                return
 
         received = 0
+        started = False
 
         async def limited_receive() -> Message:
             """Bodies without Content-Length (chunked) are cut off at the same limit."""
@@ -99,14 +112,20 @@ class SecurityMiddleware:
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > MAX_BODY_BYTES:
-                    # An HTTPException survives FastAPI's body parsing and becomes a 413.
-                    raise HTTPException(413, "Слишком большой запрос (больше 2 МБ)")
+                    if started:
+                        # e.g. an SSE stream's disconnect listener: no 413 is possible any
+                        # more, so end the connection quietly instead of a 500 traceback.
+                        return {"type": "http.disconnect"}
+                    # An HTTPException survives FastAPI's body parsing and becomes a JSON 413.
+                    raise HTTPException(413, TOO_LARGE)
             return message
 
         with_csp = not scope["path"].startswith(DOCS_PATHS)
 
         async def send_with_headers(message: Message) -> None:
+            nonlocal started
             if message["type"] == "http.response.start":
+                started = True
                 out = MutableHeaders(scope=message)
                 for name, value in HEADERS.items():
                     out.setdefault(name, value)

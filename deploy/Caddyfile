@@ -11,9 +11,15 @@
 {$MTI_DOMAIN} {
 	tls {$MTI_TLS}
 	encode gzip
-	# Same limit as the app (1 MB of text + JSON): oversized bodies never reach it.
+	# Same limit as the app (MAX_BODY_MIB in majesticti/web/security.py): oversized bodies
+	# never reach it. MiB, not MB: Caddy reads "MB" as decimal megabytes.
 	request_body {
-		max_size 2MB
+		max_size 7MiB
+	}
+	# Answer like the app does, so clients always get JSON {"detail": ...} on 413.
+	handle_errors 413 {
+		header Content-Type "application/json; charset=utf-8"
+		respond `{"detail": "Слишком большой запрос (больше 7 МБ)"}` 413
 	}
 	header Strict-Transport-Security "max-age=31536000"
 	# Sends X-Forwarded-For/Proto; Server-Sent Events are flushed as they come.
