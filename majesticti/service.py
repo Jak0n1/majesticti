@@ -6,7 +6,7 @@ nothing to the database (TZ F-HS-2); the pasted text itself is never stored.
 
 import hashlib
 import uuid
-from collections.abc import AsyncIterator, Callable, Collection
+from collections.abc import AsyncGenerator, Callable, Collection
 from datetime import datetime
 
 from pydantic import BaseModel
@@ -81,18 +81,25 @@ class CheckService:
     def aggregate(self, ioc: Ioc, results: list[SourceResult]) -> AggregateResult:
         return aggregate(ioc, results, self._allowlist)
 
+    def plan_size(self, prepared: PreparedCheck, sources: Collection[str] | None = None) -> int:
+        """How many source answers run() will yield — for "N of M" progress in the UI."""
+        return len(self._orchestrator.plan(prepared.extraction.iocs, sources))
+
     async def run(
         self,
         prepared: PreparedCheck,
         *,
         sources: Collection[str] | None = None,
         use_cache: bool = True,
-    ) -> AsyncIterator[CheckEvent]:
+    ) -> AsyncGenerator[CheckEvent, None]:
         by_ioc: dict[Ioc, list[SourceResult]] = {ioc: [] for ioc in prepared.extraction.iocs}
         history = self._history if prepared.persisted else None
         try:
             async for result in self._orchestrator.run(
-                prepared.extraction.iocs, sources=sources, use_cache=use_cache
+                prepared.extraction.iocs,
+                sources=sources,
+                use_cache=use_cache,
+                store_cache=not prepared.private,
             ):
                 by_ioc[result.ioc].append(result)
                 if history is not None:

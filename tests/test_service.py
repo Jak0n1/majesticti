@@ -99,6 +99,8 @@ async def test_private_check_writes_nothing(sessions: Sessions, client: httpx.As
     _, events = await run_all(service, TEXT, private=True)
     assert len(events) == 4
     assert await counts(sessions) == dict.fromkeys(TABLES, 0)
+    async with sessions() as session:  # no trace in the cache either
+        assert (await session.execute(text("SELECT count(*) FROM cache_entries"))).scalar() == 0
 
 
 async def test_history_disabled_writes_nothing(

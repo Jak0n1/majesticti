@@ -14,6 +14,27 @@
 - **Пассивно по умолчанию.** Никаких отправок файлов и публичных сканов без явного действия.
 - **Источники, доступные из РФ:** abuse.ch (URLhaus, MalwareBazaar, ThreatFox), Kaspersky OpenTIP, AlienVault OTX, crt.sh, RDAP/WHOIS.
 
+## Запуск
+
+```bash
+uv sync
+cp .env.example .env    # вписать свои ключи: MTI_ABUSECH_KEY, MTI_OPENTIP_KEY, MTI_OTX_KEY
+uv run mti serve        # http://127.0.0.1:8000, документация API — /docs
+```
+
+Проверка через API:
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/check \
+  -H 'content-type: application/json' \
+  -d '{"input": "C2 hxxp://evil[.]ru/gate и 8.8.8.8", "case_tag": "INC-1"}'
+# → {"check_id": "...", "stream_url": "/api/v1/check/<id>/stream", ...}
+curl -N http://127.0.0.1:8000/api/v1/check/<id>/stream            # ответы по мере готовности (SSE)
+curl -OJ "http://127.0.0.1:8000/api/v1/check/<id>/export?format=csv"
+```
+
+`"private": true` — проверка не сохраняется ни в истории, ни в кэше. Источники, ключи и квоты — в [`docs/sources.md`](docs/sources.md).
+
 ## Разработка
 
 Требуется [uv](https://docs.astral.sh/uv/).

@@ -1,0 +1,297 @@
+"""REST API v1 (TZ §6.5, F-API-1). The web UI uses the same endpoints."""
+
+from collections.abc import AsyncIterator, Sequence
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi.sse import EventSourceResponse, ServerSentEvent
+from sqlalchemy import text
+
+from majesticti import __version__
+from majesticti.api.deps import AppContext, Ctx
+from majesticti.api.export import to_csv, to_json
+from majesticti.api.runs import CheckRun
+from majesticti.api.schemas import (
+    CheckCreated,
+    CheckRequest,
+    CheckState,
+    CheckStatus,
+    ExtractRequest,
+    ExtractResponse,
+    Health,
+    IocHistory,
+    IocState,
+    SourceInfo,
+    StreamDone,
+)
+from majesticti.connectors import discover
+from majesticti.core.extract import defang, extract
+from majesticti.core.models import Ioc, SkippedIoc, SourceResult
+from majesticti.db.repo import CheckRecord, CheckSummary
+from majesticti.service import CheckEvent
+
+router = APIRouter(prefix="/api/v1")
+
+
+# --- helpers --------------------------------------------------------------------------
+
+
+def _state(
+    ctx: AppContext,
+    *,
+    iocs: Sequence[Ioc],
+    results: Sequence[SourceResult],
+    skipped: list[SkippedIoc],
+    **meta: object,
+) -> CheckState:
+    by_ioc: dict[Ioc, list[SourceResult]] = {ioc: [] for ioc in iocs}
+    for result in results:
+        by_ioc.setdefault(result.ioc, []).append(result)
+    return CheckState.model_validate(
+        {
+            **meta,
+            "received": len(results),
+            "skipped": skipped,
+            "iocs": [
+                IocState(
+                    ioc=ioc,
+                    defanged=defang(ioc.value),
+                    aggregate=ctx.service.aggregate(ioc, rs),
+                    results=sorted(rs, key=lambda r: r.source),
+                )
+                for ioc, rs in by_ioc.items()
+            ],
+        }
+    )
+
+
+def _run_state(ctx: AppContext, run: CheckRun) -> CheckState:
+    p = run.prepared
+    if run.failed:
+        state = CheckStatus.FAILED
+    else:
+        state = CheckStatus.DONE if run.done else CheckStatus.RUNNING
+    return _state(
+        ctx,
+        iocs=p.extraction.iocs,
+        results=[e.result for e in run.events],
+        skipped=p.extraction.skipped,
+        id=p.id,
+        created_at=p.created_at,
+        case_tag=p.case_tag,
+        private=p.private,
+        status=state,
+        expected=run.expected,
+    )
+
+
+def _record_state(ctx: AppContext, record: CheckRecord) -> CheckState:
+    # Aggregates are recomputed from stored answers: same rules, current allowlist.
+    return _state(
+        ctx,
+        iocs=[item.ioc for item in record.iocs],
+        results=record.results,
+        skipped=[],
+        id=record.id,
+        created_at=record.created_at,
+        case_tag=record.case_tag,
+        private=False,
+        status=CheckStatus.DONE,
+        expected=len(record.results),
+    )
+
+
+async def find_check(check_id: str, ctx: Ctx) -> CheckRun | CheckRecord:
+    """A running/recent check from memory, else a stored one from history."""
+    run = ctx.registry.get(check_id)
+    if run is not None:
+        return run
+    record = await ctx.history.get_check(check_id)
+    if record is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Проверка не найдена")
+    return record
+
+
+FoundCheck = Annotated[CheckRun | CheckRecord, Depends(find_check)]
+
+
+def _check_id(check: CheckRun | CheckRecord) -> str:
+    return check.prepared.id if isinstance(check, CheckRun) else check.id
+
+
+def _check_state(ctx: AppContext, check: CheckRun | CheckRecord) -> CheckState:
+    return _run_state(ctx, check) if isinstance(check, CheckRun) else _record_state(ctx, check)
+
+
+# --- endpoints ------------------------------------------------------------------------
+
+
+@router.post("/extract")
+async def extract_iocs(body: ExtractRequest, ctx: Ctx) -> ExtractResponse:
+    """Extract IOCs from text without checking them."""
+    result = extract(body.input, max_iocs=ctx.settings.max_iocs_per_check)
+    return ExtractResponse(iocs=result.iocs, skipped=result.skipped)
+
+
+@router.post("/check", status_code=status.HTTP_201_CREATED)
+async def start_check(body: CheckRequest, ctx: Ctx) -> CheckCreated:
+    """Start a check. Results arrive via /stream (SSE) or by polling /check/{id}."""
+    if body.sources is not None:
+        active = {c.name for c in ctx.connectors if c.configured}
+        unknown = sorted(set(body.sources) - active)
+        if unknown:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"Источники не настроены или не существуют: {', '.join(unknown)}",
+            )
+    prepared = await ctx.service.prepare(body.input, case_tag=body.case_tag, private=body.private)
+    stream = ctx.service.run(prepared, sources=body.sources, use_cache=not body.no_cache)
+    run = ctx.registry.start(prepared, stream, ctx.service.plan_size(prepared, body.sources))
+    base = f"{router.prefix}/check/{prepared.id}"
+    return CheckCreated(
+        check_id=prepared.id,
+        status_url=base,
+        stream_url=f"{base}/stream",
+        expected=run.expected,
+        iocs=prepared.extraction.iocs,
+        skipped=prepared.extraction.skipped,
+    )
+
+
+@router.get("/check/{check_id}")
+async def get_check(check: FoundCheck, ctx: Ctx) -> CheckState:
+    """Current state: every answer received so far, grouped by IOC, with aggregates."""
+    return _check_state(ctx, check)
+
+
+@router.get("/check/{check_id}/stream", response_class=EventSourceResponse)
+async def stream_check(
+    check: FoundCheck,
+    ctx: Ctx,
+    last_event_id: Annotated[str | None, Header()] = None,
+) -> AsyncIterator[ServerSentEvent]:
+    """SSE: a `result` event per source answer (CheckEvent), then one `done` event.
+    Event ids are positions, so a reconnecting EventSource resumes where it stopped."""
+    skip = int(last_event_id) + 1 if last_event_id and last_event_id.isdigit() else 0
+    if isinstance(check, CheckRun):
+        index = 0
+        async for event in check.follow():
+            if index >= skip:
+                yield ServerSentEvent(data=event, event="result", id=str(index))
+            index += 1
+        final = _run_state(ctx, check).status
+    else:
+        seen: dict[Ioc, list[SourceResult]] = {}
+        for index, result in enumerate(check.results):
+            seen.setdefault(result.ioc, []).append(result)
+            if index >= skip:
+                event = CheckEvent(
+                    check_id=check.id,
+                    result=result,
+                    aggregate=ctx.service.aggregate(result.ioc, seen[result.ioc]),
+                )
+                yield ServerSentEvent(data=event, event="result", id=str(index))
+        final = CheckStatus.DONE
+    yield ServerSentEvent(data=StreamDone(check_id=_check_id(check), status=final), event="done")
+
+
+@router.get("/check/{check_id}/export")
+async def export_check(
+    check: FoundCheck,
+    ctx: Ctx,
+    fmt: Annotated[Literal["csv", "json"], Query(alias="format")] = "csv",
+) -> Response:
+    state = _check_state(ctx, check)
+    filename = f"majesticti-{state.id[:8]}.{fmt}"
+    content, media = (
+        (to_csv(state), "text/csv; charset=utf-8")
+        if fmt == "csv"
+        else (to_json(state), "application/json")
+    )
+    return Response(
+        content,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.get("/ioc/{value:path}")
+async def ioc_history(value: str, ctx: Ctx) -> IocHistory:
+    """Previous checks with this IOC and unexpired cached answers. Queries no source."""
+    found = extract(value, max_iocs=1)
+    if not found.iocs:
+        reason = f" ({found.skipped[0].reason.value})" if found.skipped else ""
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"Не распознан индикатор{reason}"
+        )
+    ioc = found.iocs[0]
+    cached = [
+        r
+        for c in ctx.connectors
+        if c.configured and c.supports(ioc)
+        if (r := await ctx.cache.get(c.name, ioc)) is not None
+    ]
+    return IocHistory(
+        ioc=ioc,
+        defanged=defang(ioc.value),
+        sightings=await ctx.history.sightings(ioc),
+        cached=cached,
+    )
+
+
+@router.get("/cases/{tag}")
+async def case_checks(tag: str, ctx: Ctx) -> list[CheckSummary]:
+    """Stored checks with this case tag, oldest first."""
+    return await ctx.history.case_checks(tag)
+
+
+@router.get("/sources")
+async def list_sources(ctx: Ctx) -> list[SourceInfo]:
+    """Every source: key status, trust, today's quota usage. Never exposes keys."""
+    infos = [
+        SourceInfo(
+            name=c.name,
+            title=c.title,
+            supported_types=sorted(c.supported_types),
+            trust=c.trust,
+            passive=c.passive,
+            key_required=c.key_setting is not None,
+            configured=c.configured,
+            disabled=False,
+            daily_limit=c.daily_limit,
+            used_today=await ctx.quota.used(c.name),
+        )
+        for c in ctx.connectors
+    ]
+    for cls in discover():
+        if cls.name in ctx.settings.disabled_sources:
+            key = getattr(ctx.settings, cls.key_setting) if cls.key_setting else None
+            infos.append(
+                SourceInfo(
+                    name=cls.name,
+                    title=cls.title,
+                    supported_types=sorted(cls.supported_types),
+                    trust=cls.trust,
+                    passive=cls.passive,
+                    key_required=cls.key_setting is not None,
+                    configured=cls.key_setting is None or key is not None,
+                    disabled=True,
+                    daily_limit=None,
+                    used_today=await ctx.quota.used(cls.name),
+                )
+            )
+    return sorted(infos, key=lambda i: i.name)
+
+
+@router.get("/health")
+async def health(ctx: Ctx, response: Response) -> Health:
+    try:
+        async with ctx.sessions() as session:
+            await session.execute(text("SELECT 1"))
+        database = "ok"
+    except Exception:  # health must answer, whatever broke
+        database = "error"
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+    return Health(
+        status="ok" if database == "ok" else "degraded", version=__version__, database=database
+    )

@@ -61,9 +61,12 @@ class Orchestrator:
         *,
         sources: Collection[str] | None = None,
         use_cache: bool = True,
+        store_cache: bool = True,
     ) -> AsyncIterator[SourceResult]:
+        """`use_cache=False` skips reading the cache ("refresh"); `store_cache=False` leaves no
+        trace in it (private checks: the cache would show the IOC was looked up)."""
         tasks = [
-            asyncio.create_task(self._check(ioc, c, use_cache=use_cache))
+            asyncio.create_task(self._check(ioc, c, use_cache=use_cache, store_cache=store_cache))
             for ioc, c in self.plan(iocs, sources)
         ]
         try:
@@ -74,7 +77,9 @@ class Orchestrator:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _check(self, ioc: Ioc, connector: Connector, *, use_cache: bool) -> SourceResult:
+    async def _check(
+        self, ioc: Ioc, connector: Connector, *, use_cache: bool, store_cache: bool
+    ) -> SourceResult:
         try:
             if use_cache and (cached := await self._cache.get(connector.name, ioc)) is not None:
                 return cached
@@ -97,7 +102,7 @@ class Orchestrator:
                     )
                 except TimeoutError:
                     return connector.error(ioc, "Таймаут ответа источника", "timeout")
-            if result.verdict in CACHEABLE:
+            if store_cache and result.verdict in CACHEABLE:
                 await self._cache.set(result, connector.cache_ttl_for(ioc))
             return result
         except Exception:

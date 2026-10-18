@@ -1,0 +1,92 @@
+"""FastAPI application factory.
+
+Run:  uvicorn majesticti.api:create_app --factory   (or `mti serve`)
+Docs: /docs (OpenAPI, TZ F-API-2)
+"""
+
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
+
+from majesticti import __version__
+from majesticti.api.deps import AppContext
+from majesticti.api.routes import router
+from majesticti.api.runs import RunRegistry
+from majesticti.config import Settings
+from majesticti.connectors import build_connectors
+from majesticti.connectors.base import Connector
+from majesticti.core.allowlist import Allowlist
+from majesticti.core.extract import InputTooLargeError
+from majesticti.core.http import build_client
+from majesticti.core.orchestrator import Orchestrator
+from majesticti.db.engine import make_engine, make_sessionmaker, upgrade
+from majesticti.db.repo import HistoryRepo, SqlCache, SqlQuota
+from majesticti.log import setup_logging
+from majesticti.service import CheckService
+
+
+def create_app(
+    settings: Settings | None = None, *, connectors: Sequence[Connector] | None = None
+) -> FastAPI:
+    """`connectors` overrides the discovered ones (tests)."""
+    settings = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        setup_logging(settings.log_level, settings.secret_values())
+        await upgrade(settings.database_url)
+        engine = make_engine(settings.database_url)
+        sessions = make_sessionmaker(engine)
+        allowlist = (
+            Allowlist.from_yaml(settings.allowlist_path) if settings.allowlist_path else None
+        )
+        built = list(connectors) if connectors is not None else build_connectors(settings)
+        registry = RunRegistry()
+        try:
+            async with build_client(
+                timeout=settings.source_timeout, proxy=settings.proxy
+            ) as client:
+                cache, quota, history = (
+                    SqlCache(sessions),
+                    SqlQuota(sessions),
+                    HistoryRepo(sessions),
+                )
+                orchestrator = Orchestrator(built, client, cache, quota, settings.source_timeout)
+                app.state.ctx = AppContext(
+                    settings=settings,
+                    connectors=built,
+                    service=CheckService(
+                        orchestrator,
+                        history,
+                        allowlist=allowlist,
+                        max_iocs=settings.max_iocs_per_check,
+                        history_enabled=settings.history_enabled,
+                    ),
+                    registry=registry,
+                    history=history,
+                    cache=cache,
+                    quota=quota,
+                    sessions=sessions,
+                )
+                try:
+                    yield
+                finally:
+                    await registry.aclose()  # before the HTTP client closes
+        finally:
+            await engine.dispose()
+
+    app = FastAPI(
+        title="MajesticTI",
+        version=__version__,
+        description="Портал «одного окна» для проверки индикаторов компрометации",
+        lifespan=lifespan,
+    )
+    app.include_router(router)
+
+    @app.exception_handler(InputTooLargeError)
+    async def _too_large(_: Request, exc: InputTooLargeError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=status.HTTP_413_CONTENT_TOO_LARGE)
+
+    return app
