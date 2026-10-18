@@ -1,0 +1,39 @@
+# MajesticTI — quick start (TZ NF-D-1):
+#   cp .env.example .env      # put your source keys into .env
+#   docker compose up -d      # → http://127.0.0.1:8000
+#
+# The port is published on 127.0.0.1 only. To reach the portal from other machines,
+# put it behind a reverse proxy with TLS and authentication, and add the proxy's host
+# name to MTI_ALLOWED_HOSTS in .env.
+
+services:
+  majesticti:
+    build:
+      context: .
+      # args:
+      #   PYTHON_IMAGE: mirror.gcr.io/library/python:3.12-slim-bookworm  # if Docker Hub is unreachable
+    image: majesticti:local
+    env_file: .env
+    environment:
+      # Inside the container: listen on all interfaces, keep the database in the volume.
+      # These override MTI_HOST / MTI_DATABASE_URL from .env.
+      MTI_HOST: 0.0.0.0
+      MTI_DATABASE_URL: sqlite+aiosqlite:////app/data/majesticti.db
+      # Your allowlist (TZ F-VD-8): uncomment together with the volume below.
+      # MTI_ALLOWLIST_PATH: /app/allowlist.yaml
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - majesticti-data:/app/data
+      # - ./allowlist.yaml:/app/allowlist.yaml:ro
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  majesticti-data:

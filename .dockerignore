@@ -1,0 +1,23 @@
+# Never send keys or data into the build context.
+.env
+.env.*
+data/
+*.db
+
+# Not needed in the image
+.git/
+.github/
+.venv/
+.claude/
+tests/
+scripts/
+docs/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/

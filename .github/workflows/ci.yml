@@ -37,3 +37,37 @@ jobs:
 
       - name: Dependency audit
         run: uv run pip-audit --skip-editable
+
+  # TZ NF-D-1 on a clean machine: copy .env.example, `docker compose up`, portal answers.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Start from scratch
+        run: |
+          cp .env.example .env
+          start=$(date +%s)
+          docker compose up -d --build --wait --wait-timeout 300
+          echo "up and healthy in $(( $(date +%s) - start ))s"
+
+      - name: Smoke test
+        run: |
+          curl -fsS http://127.0.0.1:8000/api/v1/health
+          curl -fsS -X POST http://127.0.0.1:8000/api/v1/extract \
+            -H 'content-type: application/json' \
+            -d '{"input": "C2 hxxp://evil[.]ru/gate и 8.8.8.8"}' | tee extract.json
+          grep -q '"http://evil.ru/gate"' extract.json
+          curl -fsS http://127.0.0.1:8000/ | grep -q 'MajesticTI'
+          curl -fsS http://127.0.0.1:8000/static/app.js > /dev/null
+          test "$(docker compose exec -T majesticti id -u)" = "10001"
+
+      - name: Restart keeps the database
+        run: |
+          docker compose restart majesticti
+          docker compose up -d --wait --wait-timeout 120
+          docker compose exec -T majesticti ls -l /app/data
+
+      - name: Logs
+        if: failure()
+        run: docker compose logs
