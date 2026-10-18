@@ -36,6 +36,9 @@ curl -s -H "Authorization: Bearer $MTI_TOKEN" https://ti.corp.local/api/v1/sourc
 | `GET /api/v1/checks?limit=20` | последние сохранённые проверки |
 | `GET /api/v1/cases/{tag}` | проверки по метке дела |
 | `GET /api/v1/ioc/{value}` | в каких проверках встречался индикатор + ответы из кэша (без запросов к источникам) |
+| `POST /api/v1/reports` | добавить отчёт в свою базу: `{title, text, verdict?, source?, url?, published?, notes?}` |
+| `GET /api/v1/reports?q=` | отчёты, новые первыми; `q` — название, источник или индикатор |
+| `GET` / `DELETE /api/v1/reports/{id}` | отчёт с индикаторами / удаление (автор или администратор) |
 | `GET /api/v1/sources` | источники: ключ задан или нет, доверие, расход квоты (значения ключей не отдаются) |
 | `GET /api/v1/health` | `200`, если сервис и база в порядке, иначе `503` |
 

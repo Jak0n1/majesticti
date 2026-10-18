@@ -21,13 +21,21 @@ from majesticti.api.schemas import (
     Health,
     IocHistory,
     IocState,
+    ReportCreate,
     SourceInfo,
     StreamDone,
 )
+from majesticti.auth import CurrentUser
 from majesticti.connectors import discover
 from majesticti.core.extract import defang, extract
 from majesticti.core.models import Ioc, SkippedIoc, SourceResult
 from majesticti.db.repo import CheckRecord, CheckSummary
+from majesticti.reports import (
+    CreatedReport,
+    ReportDetail,
+    ReportError,
+    ReportSummary,
+)
 from majesticti.service import CheckEvent
 
 # Every endpoint needs a logged-in user (session cookie or Bearer token) unless auth is off;
@@ -250,7 +258,60 @@ async def ioc_history(value: str, ctx: Ctx) -> IocHistory:
         defanged=defang(ioc.value),
         sightings=await ctx.history.sightings(ioc),
         cached=cached,
+        reports=await ctx.reports.matches(ioc),
     )
+
+
+@router.post("/reports", status_code=status.HTTP_201_CREATED)
+async def create_report(body: ReportCreate, ctx: Ctx, user: User) -> CreatedReport:
+    """Add a report to your own IOC base; its indicators are extracted from `text`."""
+    try:
+        return await ctx.reports.create(
+            title=body.title,
+            text=body.text,
+            verdict=body.verdict,
+            source=body.source,
+            url=body.url,
+            published=body.published,
+            notes=body.notes,
+            user_id=user.id if user else None,
+        )
+    except ReportError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+
+
+@router.get("/reports")
+async def list_reports(
+    ctx: Ctx, q: Annotated[str | None, Query(max_length=500)] = None
+) -> list[ReportSummary]:
+    """Newest first; `q` searches titles, sources and indicators."""
+    return await ctx.reports.search(q)
+
+
+@router.get("/reports/{report_id}")
+async def get_report(report_id: int, ctx: Ctx) -> ReportDetail:
+    report = await ctx.reports.get(report_id)
+    if report is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Отчёт не найден")
+    return report
+
+
+def can_delete(report: ReportSummary, user: CurrentUser | None) -> bool:
+    """The author or an admin (anyone when auth is off)."""
+    return user is None or user.is_admin or report.user_id == user.id
+
+
+@router.delete("/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_report(report_id: int, ctx: Ctx, user: User) -> Response:
+    report = await ctx.reports.get(report_id)
+    if report is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Отчёт не найден")
+    if not can_delete(report, user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Удалить отчёт может автор или администратор"
+        )
+    await ctx.reports.delete(report_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/checks")

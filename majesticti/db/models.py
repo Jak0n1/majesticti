@@ -14,6 +14,7 @@ from sqlalchemy import (
     DateTime,
     Dialect,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -156,6 +157,39 @@ class CacheEntry(Base):
     ioc_value: Mapped[str] = mapped_column(Text, primary_key=True)
     payload: Mapped[dict[str, Any]]
     expires_at: Mapped[datetime] = mapped_column(index=True)
+
+
+class Report(Base):
+    """A threat-hunting report whose indicators form the team's own IOC base."""
+
+    __tablename__ = "reports"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(300))
+    source: Mapped[str | None] = mapped_column(String(200))  # "PT Fusion", a vendor, a team
+    url: Mapped[str | None] = mapped_column(String(2000))
+    published: Mapped[date | None] = mapped_column(Date)
+    verdict: Mapped[str] = mapped_column(String(16))  # malicious | suspicious
+    notes: Mapped[str | None] = mapped_column(Text)
+    ioc_count: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(index=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    user: Mapped[User | None] = relationship(lazy="joined")
+
+
+class ReportIoc(Base):
+    __tablename__ = "report_iocs"
+    __table_args__ = (
+        UniqueConstraint("report_id", "type", "value", name="uq_report_iocs"),
+        Index("ix_report_iocs_type_value", "type", "value"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"))
+    type: Mapped[str] = mapped_column(String(16))
+    value: Mapped[str] = mapped_column(Text)
 
 
 class QuotaUsage(Base):

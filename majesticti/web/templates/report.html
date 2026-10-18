@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% set active = 'reports' %}
+{% block title %}{{ report.title }} · MajesticTI{% endblock %}
+{% block content %}
+<section class="panel">
+  <p class="muted"><a href="/reports">Свои отчёты</a></p>
+  <h1>{{ report.title }}</h1>
+  <p class="notice ok" id="report-added" hidden></p>
+  <dl class="kv">
+    <dt>Вердикт</dt>
+    <dd><span class="badge v-{{ report.verdict.value }}">{{ 'вредоносный' if report.verdict.value == 'malicious' else 'подозрительный' }}</span></dd>
+    <dt>Источник</dt><dd>{{ report.source or '—' }}</dd>
+    <dt>Дата отчёта</dt><dd>{{ report.published.strftime('%d.%m.%Y') if report.published else '—' }}</dd>
+    <dt>Ссылка</dt>
+    <dd>{% if report.url %}<a href="{{ report.url }}" target="_blank" rel="noopener noreferrer">{{ report.url }}</a>{% else %}—{% endif %}</dd>
+    <dt>Добавлен</dt>
+    <dd><time datetime="{{ report.created_at.isoformat() }}">{{ report.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>{% if report.username %} · {{ report.username }}{% endif %}</dd>
+    {% if report.notes %}<dt>Заметки</dt><dd class="pre">{{ report.notes }}</dd>{% endif %}
+  </dl>
+  {% if can_delete %}
+  <form method="post" action="/reports/{{ report.id }}/delete" class="inline-form delete-form">
+    <button type="submit" class="btn small" data-confirm="Удалить отчёт и все его индикаторы из базы?">Удалить отчёт</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Индикаторы: {{ report.ioc_count }}</h2>
+  {% for type, values in by_type.items() %}
+  <details class="ioc-group" {% if loop.first %}open{% endif %}>
+    <summary>{{ {'ipv4': 'IPv4', 'ipv6': 'IPv6', 'domain': 'Домены', 'url': 'URL', 'md5': 'MD5', 'sha1': 'SHA-1', 'sha256': 'SHA-256'}[type] }}: {{ values | length }}</summary>
+    <ul class="ioc-list">
+      {% for v in values %}<li class="mono">{{ v }}</li>{% endfor %}
+    </ul>
+  </details>
+  {% endfor %}
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', path='app.js') }}?v={{ version }}" defer></script>
+{% endblock %}

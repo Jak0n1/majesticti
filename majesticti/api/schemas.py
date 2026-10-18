@@ -1,6 +1,6 @@
 """Request and response bodies of the REST API (TZ §6.5)."""
 
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -14,6 +14,7 @@ from majesticti.core.models import (
     Trust,
 )
 from majesticti.db.repo import Sighting
+from majesticti.reports import ReportSummary, ReportVerdict
 
 
 class ExtractRequest(BaseModel):
@@ -78,6 +79,17 @@ class IocHistory(BaseModel):
     defanged: str
     sightings: list[Sighting]
     cached: list[SourceResult] = Field(description="unexpired cached answers, no new queries")
+    reports: list[ReportSummary] = Field(description="your reports that contain this IOC")
+
+
+class ReportCreate(BaseModel):
+    title: str = Field(max_length=300)
+    text: str = Field(description="report text or IOC list (up to 1 MB); indicators are extracted")
+    verdict: ReportVerdict = ReportVerdict.MALICIOUS
+    source: str | None = Field(default=None, max_length=200, description="e.g. PT Fusion")
+    url: str | None = Field(default=None, max_length=2000)
+    published: date | None = None
+    notes: str | None = Field(default=None, max_length=5000)
 
 
 class SourceInfo(BaseModel):

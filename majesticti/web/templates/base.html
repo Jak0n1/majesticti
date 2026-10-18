@@ -18,6 +18,7 @@
     <nav class="nav">
       {% if user or not auth_enabled %}
       <a href="/" {% if active == 'check' %}aria-current="page"{% endif %}>Проверка</a>
+      <a href="/reports" {% if active == 'reports' %}aria-current="page"{% endif %}>Отчёты</a>
       <a href="/settings" {% if active == 'settings' %}aria-current="page"{% endif %}>Источники</a>
       <a class="nav-extra" href="/docs">API</a>
       {% endif %}

@@ -16,8 +16,9 @@ from fastapi.templating import Jinja2Templates
 
 from majesticti import __version__
 from majesticti.api.deps import SESSION_COOKIE, AppContext, Ctx, PageUser
-from majesticti.api.routes import list_sources
+from majesticti.api.routes import can_delete, list_sources
 from majesticti.auth import AuthError, CurrentUser
+from majesticti.core.extract import defang
 
 TEMPLATES = Jinja2Templates(directory=str(files("majesticti.web").joinpath("templates")))
 TEMPLATES.env.globals["version"] = __version__
@@ -102,6 +103,53 @@ async def case_page(request: Request, ctx: Ctx, user: PageUser, tag: str) -> HTM
     return _page(
         request, ctx, user, "case.html", {"tag": tag, "checks": await ctx.history.case_checks(tag)}
     )
+
+
+# --- own IOC base: reports -----------------------------------------------------------------
+
+
+@router.get("/reports", response_class=HTMLResponse)
+async def reports_page(request: Request, ctx: Ctx, user: PageUser, q: str = "") -> HTMLResponse:
+    return _page(
+        request,
+        ctx,
+        user,
+        "reports.html",
+        {
+            "reports": await ctx.reports.search(q[:500]),
+            "q": q[:500],
+            "total": await ctx.reports.count(),
+        },
+    )
+
+
+@router.get("/reports/{report_id}", response_class=HTMLResponse)
+async def report_page(request: Request, ctx: Ctx, user: PageUser, report_id: int) -> HTMLResponse:
+    report = await ctx.reports.get(report_id)
+    if report is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Отчёт не найден")
+    by_type: dict[str, list[str]] = {}
+    for ioc in report.iocs:
+        by_type.setdefault(ioc.type.value, []).append(defang(ioc.value))
+    return _page(
+        request,
+        ctx,
+        user,
+        "report.html",
+        {"report": report, "by_type": by_type, "can_delete": can_delete(report, user)},
+    )
+
+
+@router.post("/reports/{report_id}/delete")
+async def delete_report_page(ctx: Ctx, user: PageUser, report_id: int) -> Response:
+    report = await ctx.reports.get(report_id)
+    if report is not None:
+        if not can_delete(report, user):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "Удалить отчёт может автор или администратор"
+            )
+        await ctx.reports.delete(report_id)
+    return RedirectResponse("/reports", status_code=303)
 
 
 # --- login / logout -----------------------------------------------------------------------

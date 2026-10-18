@@ -128,6 +128,8 @@ class Orchestrator:
         self, ioc: Ioc, connector: Connector, *, use_cache: bool, store_cache: bool
     ) -> SourceResult:
         try:
+            use_cache = use_cache and connector.cacheable
+            store_cache = store_cache and connector.cacheable
             if use_cache and (cached := await self._cache.get(connector.name, ioc)) is not None:
                 return cached
             async with self._semaphores[connector.name]:

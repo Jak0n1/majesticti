@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% set active = 'reports' %}
+{% block title %}Отчёты · MajesticTI{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>Свои отчёты</h1>
+  <p class="muted">Индикаторы из отчётов threat hunter'ов, закрытых порталов и прошлых инцидентов. При каждой проверке
+    портал ищет совпадения в этих отчётах как в отдельном источнике «Свои отчёты»: совпадение с отчётом,
+    отмеченным как вредоносный, даёт вердикт «вредоносный».</p>
+  <details class="add-report" {% if not total %}open{% endif %}>
+    <summary class="btn primary">Добавить отчёт</summary>
+    <form id="report-form" class="stack" autocomplete="off">
+      <label>Название
+        <input type="text" name="title" maxlength="300" required placeholder="Например: Android-шпион под видом «Антивируса ФСБ»">
+      </label>
+      <div class="form-row">
+        <label class="grow">Источник
+          <input type="text" name="source" maxlength="200" placeholder="PT Fusion, внутренний хантинг…">
+        </label>
+        <label>Дата отчёта
+          <input type="date" name="published">
+        </label>
+        <label>Вердикт
+          <select name="verdict">
+            <option value="malicious">вредоносный</option>
+            <option value="suspicious">подозрительный</option>
+          </select>
+        </label>
+      </div>
+      <label>Ссылка на отчёт
+        <input type="text" name="url" maxlength="2000" placeholder="https://…">
+      </label>
+      <label>Текст отчёта или список индикаторов
+        <textarea name="text" rows="8" spellcheck="false" required placeholder="Вставьте текст целиком — индикаторы извлекутся сами, включая обезвреженные."></textarea>
+      </label>
+      <div class="form-row">
+        <label class="file-label">или загрузите файл
+          <input type="file" id="report-file" accept=".txt,.csv,.md,.json,.ioc,.log,text/*">
+        </label>
+        <span class="hint">текст до 1 МБ; PDF сначала сохраните как текст</span>
+      </div>
+      <label>Заметки
+        <textarea name="notes" rows="2" maxlength="5000"></textarea>
+      </label>
+      <p class="form-error" id="report-error" role="alert" hidden></p>
+      <div><button type="submit" class="btn primary">Сохранить отчёт</button></div>
+    </form>
+  </details>
+</section>
+
+<section class="panel">
+  <form method="get" action="/reports" class="filters">
+    <input type="text" name="q" value="{{ q }}" placeholder="Поиск: название, источник или индикатор" aria-label="Поиск по отчётам">
+    <button type="submit" class="btn">Найти</button>
+    {% if q %}<a class="btn" href="/reports">Сбросить</a>{% endif %}
+  </form>
+  {% if reports %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Отчёт</th><th>Источник</th><th>Дата</th><th>Вердикт</th><th>IOC</th><th>Добавил</th></tr></thead>
+      <tbody>
+        {% for r in reports %}
+        <tr>
+          <td><a href="/reports/{{ r.id }}">{{ r.title }}</a></td>
+          <td>{{ r.source or '—' }}</td>
+          <td>{{ r.published.strftime('%d.%m.%Y') if r.published else '—' }}</td>
+          <td><span class="badge v-{{ r.verdict.value }}">{{ 'вредоносный' if r.verdict.value == 'malicious' else 'подозрительный' }}</span></td>
+          <td>{{ r.ioc_count }}</td>
+          <td>{{ r.username or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif q %}
+  <p class="empty">Ничего не найдено по запросу «{{ q }}».</p>
+  {% else %}
+  <p class="empty">Отчётов пока нет.</p>
+  {% endif %}
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', path='app.js') }}?v={{ version }}" defer></script>
+{% endblock %}

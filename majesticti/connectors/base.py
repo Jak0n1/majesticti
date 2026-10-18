@@ -36,6 +36,7 @@ class Connector(ABC):
     passive: ClassVar[bool] = True  # False → reveals the IOC to third parties (TZ F-EN-6)
     timeout: ClassVar[float | None] = None  # overrides MTI_SOURCE_TIMEOUT
     cache_ttl: ClassVar[timedelta] = timedelta(hours=24)
+    cacheable: ClassVar[bool] = True  # False for local, instant sources that change often
     max_concurrency: ClassVar[int] = 4  # parallel requests to this source within a check
     min_interval: ClassVar[float] = 0.0  # seconds between requests to the same host
 

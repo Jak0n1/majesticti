@@ -28,16 +28,23 @@ from majesticti.core.orchestrator import Orchestrator
 from majesticti.db.engine import make_engine, make_sessionmaker, upgrade
 from majesticti.db.repo import HistoryRepo, SqlCache, SqlQuota
 from majesticti.log import setup_logging
+from majesticti.reports import ReportRepo, ReportsConnector
 from majesticti.service import CheckService
 from majesticti.web.routes import router as web_router
 from majesticti.web.security import SecurityMiddleware
 
 
 def create_app(
-    settings: Settings | None = None, *, connectors: Sequence[Connector] | None = None
+    settings: Settings | None = None,
+    *,
+    connectors: Sequence[Connector] | None = None,
+    with_reports: bool | None = None,
 ) -> FastAPI:
-    """`connectors` overrides the discovered ones (tests)."""
+    """`connectors` overrides the discovered ones (tests); the "reports" source is added to
+    discovered connectors, and to explicit ones only with `with_reports=True`."""
     settings = settings or Settings()
+    if with_reports is None:
+        with_reports = connectors is None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -48,7 +55,10 @@ def create_app(
         allowlist = (
             Allowlist.from_yaml(settings.allowlist_path) if settings.allowlist_path else None
         )
+        reports = ReportRepo(sessions)
         built = list(connectors) if connectors is not None else build_connectors(settings)
+        if with_reports and "reports" not in settings.disabled_sources:
+            built.append(ReportsConnector(reports))
         registry = RunRegistry()
         try:
             async with build_client(
@@ -77,6 +87,7 @@ def create_app(
                     sessions=sessions,
                     auth=AuthRepo(sessions, session_ttl=timedelta(hours=settings.session_hours)),
                     limiter=LoginLimiter(),
+                    reports=reports,
                 )
                 try:
                     yield

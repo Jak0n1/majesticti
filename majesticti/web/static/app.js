@@ -72,8 +72,9 @@
   }
 
   function safeUrl(value) {
+    // Absolute http(s) links to source pages, or our own pages (e.g. /reports/7).
     try {
-      var url = new URL(value);
+      var url = new URL(value, window.location.origin);
       return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
     } catch (e) {
       return null;
@@ -432,7 +433,9 @@
       h("div", { class: "card-foot" },
         info ? h("span", { text: "доверие: " + (T.trust[info.trust] || info.trust) }) : null,
         h("span", { text: result.from_cache ? "из кэша" : result.latency_ms + " мс" }),
-        link ? h("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: "Открыть в источнике ↗" }) : null));
+        link ? (new URL(link).origin === window.location.origin
+          ? h("a", { href: link, text: "Открыть отчёт" })
+          : h("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: "Открыть в источнике ↗" })) : null));
   }
 
   function renderRelated(related) {
@@ -631,6 +634,70 @@
     });
   }
 
+  // --- own reports ----------------------------------------------------------------------
+
+  var MAX_REPORT_BYTES = 1024 * 1024;
+
+  function bindReportForm() {
+    var form = document.getElementById("report-form");
+    if (!form) return;
+    var errorBox = document.getElementById("report-error");
+    var fileInput = document.getElementById("report-file");
+    function showError(message) { errorBox.textContent = message; errorBox.hidden = false; }
+    fileInput.addEventListener("change", function () {
+      var file = fileInput.files[0];
+      if (!file) return;
+      errorBox.hidden = true;
+      if (file.size > MAX_REPORT_BYTES) { showError("Файл больше 1 МБ"); return; }
+      var reader = new FileReader();
+      reader.onload = function () {
+        form.elements.text.value = String(reader.result);
+        if (!form.elements.title.value) form.elements.title.value = file.name.replace(/\.[^.]+$/, "");
+      };
+      reader.readAsText(file);
+    });
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      errorBox.hidden = true;
+      var button = form.querySelector("button[type=submit]");
+      button.disabled = true;
+      var value = function (name) { return form.elements[name].value.trim() || null; };
+      api("/api/v1/reports", {
+        method: "POST",
+        body: {
+          title: value("title"), source: value("source"), url: value("url"),
+          published: value("published"), verdict: form.elements.verdict.value,
+          notes: value("notes"), text: form.elements.text.value,
+        },
+      }).then(function (created) {
+        var params = new URLSearchParams({ added: created.report.ioc_count, skipped: created.skipped.length });
+        window.location.assign("/reports/" + created.report.id + "?" + params);
+      }).catch(function (error) {
+        showError(error.message);
+        button.disabled = false;
+      });
+    });
+  }
+
+  function showAddedNotice() {
+    var box = document.getElementById("report-added");
+    var params = new URLSearchParams(window.location.search);
+    if (!box || !params.has("added")) return;
+    var skipped = Number(params.get("skipped") || 0);
+    box.textContent = "Отчёт сохранён. Индикаторов в базе: " + params.get("added") +
+      (skipped ? "; не добавлено: " + skipped + " (частные адреса, служебные домены, сверх лимита)" : "") + ".";
+    box.hidden = false;
+  }
+
+  function bindConfirmations() {
+    // CSP forbids inline handlers: forms with a data-confirm button ask here.
+    document.querySelectorAll("button[data-confirm]").forEach(function (button) {
+      button.form.addEventListener("submit", function (event) {
+        if (!window.confirm(button.getAttribute("data-confirm"))) event.preventDefault();
+      });
+    });
+  }
+
   // --- boot -------------------------------------------------------------------------------
 
   document.addEventListener("DOMContentLoaded", function () {
@@ -638,6 +705,9 @@
       node.textContent = localTime(node.getAttribute("datetime"));
     });
     bindForm();
+    bindReportForm();
+    bindConfirmations();
+    showAddedNotice();
     app.root = document.getElementById("result");
     if (!app.root) return;
     window.addEventListener("popstate", function () { location.reload(); });

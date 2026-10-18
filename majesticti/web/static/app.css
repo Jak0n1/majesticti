@@ -325,6 +325,22 @@ textarea:focus, input:focus, select:focus { border-color: var(--focus); outline:
 .auth-panel { max-width: 420px; margin: 40px auto; }
 .auth-panel form, .stack { display: grid; gap: 10px; }
 .narrow { max-width: 360px; }
+.add-report > summary { list-style: none; display: inline-flex; margin: 4px 0 14px; }
+.add-report > summary::-webkit-details-marker { display: none; }
+.add-report[open] > summary { margin-bottom: 14px; }
+.form-row label:not(.check) { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+.form-row label.grow { flex: 1 1 240px; }
+.file-label input { font: inherit; font-size: 13px; color: var(--muted); }
+input[type="date"] {
+  font: inherit; color: var(--text); background: var(--surface-2);
+  border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
+}
+.delete-form { display: block; margin-top: 14px; }
+.ioc-group { margin-bottom: 8px; }
+.ioc-group summary { cursor: pointer; font-weight: 600; }
+.ioc-list { list-style: none; margin: 8px 0 0; padding: 0; columns: 2 320px; column-gap: 24px; font-size: 13px; }
+.ioc-list li { overflow-wrap: anywhere; padding: 1px 0; }
+.pre { white-space: pre-wrap; }
 .auth-panel label, .stack label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
 .notice { border-radius: 8px; padding: 8px 12px; font-size: 14px; }
 .notice.error { background: var(--malicious-bg); color: var(--malicious); }

@@ -11,6 +11,7 @@ from majesticti.auth import AuthRepo, CurrentUser, LoginLimiter
 from majesticti.config import Settings
 from majesticti.connectors.base import Connector
 from majesticti.db.repo import HistoryRepo, Sessions, SqlCache, SqlQuota
+from majesticti.reports import ReportRepo
 from majesticti.service import CheckService
 
 SESSION_COOKIE = "mti_session"
@@ -28,6 +29,7 @@ class AppContext:
     sessions: Sessions
     auth: AuthRepo
     limiter: LoginLimiter
+    reports: ReportRepo
 
 
 def get_ctx(request: Request) -> AppContext:

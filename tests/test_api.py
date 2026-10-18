@@ -57,10 +57,18 @@ async def api(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
 class client_for:  # noqa: N801 — used like a function
     """App + lifespan + ASGI client, so a test can build one with custom settings."""
 
-    def __init__(self, tmp_path: Path, connectors: list[Connector] | None = None, **kw: Any):
+    def __init__(
+        self,
+        tmp_path: Path,
+        connectors: list[Connector] | None = None,
+        *,
+        with_reports: bool = False,
+        **kw: Any,
+    ):
         self.app = create_app(
             settings(tmp_path, **kw),
             connectors=default_connectors() if connectors is None else connectors,
+            with_reports=with_reports,
         )
 
     async def __aenter__(self) -> httpx.AsyncClient:
