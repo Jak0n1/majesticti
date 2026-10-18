@@ -11,6 +11,10 @@
 {$MTI_DOMAIN} {
 	tls {$MTI_TLS}
 	encode gzip
+	# Same limit as the app (1 MB of text + JSON): oversized bodies never reach it.
+	request_body {
+		max_size 2MB
+	}
 	header Strict-Transport-Security "max-age=31536000"
 	# Sends X-Forwarded-For/Proto; Server-Sent Events are flushed as they come.
 	reverse_proxy majesticti:8000

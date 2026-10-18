@@ -3,11 +3,13 @@
 import re
 from importlib.resources import files
 from pathlib import Path
+from typing import Any
 
 from fakes import make_connector
 from test_api import client_for, run_check
 
 from majesticti.core.models import SourceVerdict, Trust
+from majesticti.web.security import MAX_BODY_BYTES
 
 WEB = files("majesticti.web")
 
@@ -124,3 +126,57 @@ async def test_static_is_served_from_the_package(tmp_path: Path) -> None:
         js = await api.get("/static/app.js")
     assert js.headers["content-type"].startswith(("text/javascript", "application/javascript"))
     assert "openCheck" in js.text
+
+
+async def _raw_post(app: Any, size: int, *, declare: bool) -> tuple[int, int]:
+    """POST `size` bytes straight through ASGI; returns (status, bytes the app read)."""
+    chunk = b"x" * 65536
+    consumed = 0
+    status_code = 0
+
+    async def receive() -> dict[str, Any]:
+        nonlocal consumed
+        if consumed < size:
+            consumed += len(chunk)
+            return {"type": "http.request", "body": chunk, "more_body": consumed < size}
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        nonlocal status_code
+        if message["type"] == "http.response.start":
+            status_code = message["status"]
+
+    headers = [(b"host", b"127.0.0.1:8000"), (b"content-type", b"application/json")]
+    if declare:
+        headers.append((b"content-length", str(size).encode()))
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/api/v1/check",
+        "raw_path": b"/api/v1/check",
+        "query_string": b"",
+        "headers": headers,
+        "client": ("203.0.113.9", 1),
+        "server": ("127.0.0.1", 8000),
+        "scheme": "http",
+        "http_version": "1.1",
+        "root_path": "",
+    }
+    await app(scope, receive, send)
+    return status_code, consumed
+
+
+async def test_oversized_bodies_are_refused_before_login(tmp_path: Path) -> None:
+    """FastAPI reads the body before the auth dependency runs: without a limit anyone who can
+    reach the server makes it buffer arbitrary amounts of memory."""
+    holder = client_for(tmp_path, auth_enabled=True)
+    async with holder as api:
+        declared = await _raw_post(holder.app, 50 * 1024 * 1024, declare=True)
+        assert declared == (413, 0)  # refused by Content-Length, nothing read
+        status_code, consumed = await _raw_post(holder.app, 50 * 1024 * 1024, declare=False)
+        assert status_code == 413 and consumed <= MAX_BODY_BYTES + 65536  # chunked: cut off
+        bogus = await api.post("/api/v1/check", content=b"{}", headers={"Content-Length": "abc"})
+        assert bogus.status_code in (400, 413)
+    async with client_for(tmp_path) as api:  # a real 1 MB check still fits
+        text = ("8.8.8.8 " * 131072)[: 1024 * 1024 - 1]
+        assert (await api.post("/api/v1/check", json={"input": text})).status_code == 201

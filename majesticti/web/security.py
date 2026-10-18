@@ -13,10 +13,15 @@ Pure ASGI (not BaseHTTPMiddleware) so SSE responses keep streaming.
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.exceptions import HTTPException
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+# The biggest legitimate body is 1 MB of text (check, report) plus JSON framing. The limit
+# matters because FastAPI reads and parses the body before the login check runs: without
+# it anyone who can reach the server could make it buffer gigabytes.
+MAX_BODY_BYTES = 2 * 1024 * 1024
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 CSP = "; ".join(
@@ -79,6 +84,25 @@ class SecurityMiddleware:
             await response(scope, receive, send)
             return
 
+        declared = headers.get("content-length")
+        if declared is not None and (not declared.isdigit() or int(declared) > MAX_BODY_BYTES):
+            response = PlainTextResponse("Слишком большой запрос (больше 2 МБ)", 413)
+            await response(scope, receive, send)
+            return
+
+        received = 0
+
+        async def limited_receive() -> Message:
+            """Bodies without Content-Length (chunked) are cut off at the same limit."""
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > MAX_BODY_BYTES:
+                    # An HTTPException survives FastAPI's body parsing and becomes a 413.
+                    raise HTTPException(413, "Слишком большой запрос (больше 2 МБ)")
+            return message
+
         with_csp = not scope["path"].startswith(DOCS_PATHS)
 
         async def send_with_headers(message: Message) -> None:
@@ -90,4 +114,4 @@ class SecurityMiddleware:
                     out.setdefault("Content-Security-Policy", CSP)
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        await self.app(scope, limited_receive, send_with_headers)
