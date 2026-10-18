@@ -11,8 +11,8 @@
 {$MTI_DOMAIN} {
 	tls {$MTI_TLS}
 	encode gzip
-	# Same limit as the app (MAX_BODY_MIB in majesticti/web/security.py): oversized bodies
-	# never reach it. MiB, not MB: Caddy reads "MB" as decimal megabytes.
+	# Same limit as the app (MAX_BODY_MIB in majesticti/web/security.py), so the proxy also
+	# stops reading an oversized body. MiB, not MB: Caddy reads "MB" as decimal megabytes.
 	request_body {
 		max_size 7MiB
 	}

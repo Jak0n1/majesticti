@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from majesticti import __version__
-from majesticti.api.deps import AppContext, LoginRequiredError
+from majesticti.api.deps import AppContext, LoginRequiredError, may_send_body
 from majesticti.api.routes import public_router, router
 from majesticti.api.runs import RunRegistry
 from majesticti.auth import AuthRepo, LoginLimiter
@@ -113,7 +113,9 @@ def create_app(
     app.include_router(router)
     app.include_router(web_router)
     app.mount("/static", StaticFiles(packages=[("majesticti.web", "static")]), name="static")
-    app.add_middleware(SecurityMiddleware, allowed_hosts=settings.allowed_hosts)
+    app.add_middleware(
+        SecurityMiddleware, allowed_hosts=settings.allowed_hosts, authenticate=may_send_body
+    )
 
     @app.exception_handler(InputTooLargeError)
     async def _too_large(_: Request, exc: InputTooLargeError) -> JSONResponse:

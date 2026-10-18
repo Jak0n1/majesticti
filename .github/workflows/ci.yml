@@ -99,11 +99,16 @@ jobs:
           grep -i '^set-cookie: mti_session=.*secure' headers.txt
           $C -b jar.txt https://ti.test/api/v1/sources | grep -q '"name"'
           test "$($C -o /dev/null -w '%{http_code}' https://ti.test/api/v1/sources)" = "401"
-          # Caddy refuses oversized bodies itself, with the same JSON shape as the app
-          code=$(head -c 8388608 /dev/zero | $C -o caddy413.json -w '%{http_code}' \
-            -X POST https://ti.test/api/v1/check -H 'content-type: application/json' --data-binary @- \
-            || true)  # Caddy may close the connection mid-upload; the status code decides
-          test "$code" = "413" && grep -q '"detail"' caddy413.json
+          # Caddy's own config: the body limit (7 MiB) and the JSON 413 handler are accepted
+          docker compose exec -T caddy caddy adapt --config /etc/caddy/Caddyfile > caddy.json
+          grep -q '"max_size":7340032' caddy.json && grep -q '"errors"' caddy.json
+          # anonymous: 401 before the body is read; logged in: 413 JSON above the limit
+          test "$($C -o /dev/null -w '%{http_code}' -X POST https://ti.test/api/v1/check \
+            -H 'content-type: application/json' --data-binary '{"input": "8.8.8.8"}')" = "401"
+          code=$(head -c 8388608 /dev/zero | $C -b jar.txt -o big413.json -w '%{http_code}' \
+            -X POST https://ti.test/api/v1/check -H 'content-type: application/json' \
+            --data-binary @- || true)  # the connection may close mid-upload; the code decides
+          test "$code" = "413" && grep -q '"detail"' big413.json
 
       - name: Logs
         if: failure()

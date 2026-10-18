@@ -10,6 +10,7 @@
 Pure ASGI (not BaseHTTPMiddleware) so SSE responses keep streaming.
 """
 
+from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
@@ -17,20 +18,25 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from majesticti.core.extract import MAX_INPUT_BYTES
-
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-# The limit matters because FastAPI reads and parses the body before the login check runs:
-# without it anyone who can reach the server could make it buffer gigabytes. The biggest
-# legitimate body is MAX_INPUT_BYTES of text (check, report) as JSON, and JSON escaping can
-# grow it up to 6× (`\u0430` for each byte pair of Cyrillic with ensure_ascii, `\u0001` for
-# control bytes) — Python `requests` escapes non-ASCII by default. deploy/Caddyfile uses the
-# same value (`max_size 7MiB`); tests keep them in sync.
+# Body limits. FastAPI reads and parses a JSON body before the login dependency runs, so the
+# middleware decides who may send one at all:
+# - logged-in users (or anyone when auth is off): up to MAX_BODY_BYTES — 1 MB of text
+#   (MAX_INPUT_BYTES) as JSON can grow up to 6× through escaping (Python `requests` turns
+#   non-ASCII into \uXXXX); tests keep this ≥ 6 × MAX_INPUT_BYTES and in sync with Caddy;
+# - anonymous requests: only the login/logout forms, up to ANON_BODY_BYTES;
+# - anything else anonymous: 401 before a single body byte is read.
 MAX_BODY_MIB = 7
 MAX_BODY_BYTES = MAX_BODY_MIB * 1024 * 1024
-assert MAX_BODY_BYTES >= 6 * MAX_INPUT_BYTES  # noqa: S101 — import-time sanity check
+ANON_BODY_BYTES = 16 * 1024
+ANON_BODY_PATHS = frozenset({"/login", "/logout"})
 TOO_LARGE = f"Слишком большой запрос (больше {MAX_BODY_MIB} МБ)"
+TOO_LARGE_FORM = "Слишком большой запрос (форма больше 16 КБ)"
+LOGIN_REQUIRED = "Нужен вход: cookie сессии или заголовок Authorization: Bearer <токен>"
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+# Decides whether a request may send a body (a valid session or API token).
+Authenticate = Callable[[Scope], Awaitable[bool]]
 
 CSP = "; ".join(
     [
@@ -63,63 +69,26 @@ def _hostname(host_header: str) -> str:
 
 
 class SecurityMiddleware:
-    def __init__(self, app: ASGIApp, *, allowed_hosts: frozenset[str]) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        allowed_hosts: frozenset[str],
+        authenticate: Authenticate | None = None,
+    ) -> None:
         self.app = app
         self.any_host = "*" in allowed_hosts
         # Loopback names are always fine: the container healthcheck uses them, and DNS
         # rebinding needs the attacker's own domain in the Host header, not "localhost".
         self.allowed_hosts = frozenset(h.lower() for h in allowed_hosts) | LOOPBACK_HOSTS
+        self.authenticate = authenticate
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)
-        host = headers.get("host", "")
-        if not self.any_host and _hostname(host) not in self.allowed_hosts:
-            response = PlainTextResponse(
-                "Host не разрешён. Добавьте его в MTI_ALLOWED_HOSTS.", status_code=400
-            )
-            await response(scope, receive, send)
-            return
-        origin = headers.get("origin")
-        if (
-            scope["method"] not in SAFE_METHODS
-            and origin is not None
-            and urlsplit(origin).netloc.lower() != host.lower()
-        ):
-            response = PlainTextResponse("Запрос с другого источника отклонён", 403)
-            await response(scope, receive, send)
-            return
-
-        declared = headers.get("content-length")
-        if declared is not None:
-            # isdigit() alone accepts "²" and other non-ASCII digits that int() rejects.
-            if not (declared.isascii() and declared.isdigit()):
-                await JSONResponse({"detail": "Неверный Content-Length"}, 400)(scope, receive, send)
-                return
-            if int(declared) > MAX_BODY_BYTES:
-                await JSONResponse({"detail": TOO_LARGE}, 413)(scope, receive, send)
-                return
-
-        received = 0
         started = False
-
-        async def limited_receive() -> Message:
-            """Bodies without Content-Length (chunked) are cut off at the same limit."""
-            nonlocal received
-            message = await receive()
-            if message["type"] == "http.request":
-                received += len(message.get("body", b""))
-                if received > MAX_BODY_BYTES:
-                    if started:
-                        # e.g. an SSE stream's disconnect listener: no 413 is possible any
-                        # more, so end the connection quietly instead of a 500 traceback.
-                        return {"type": "http.disconnect"}
-                    # An HTTPException survives FastAPI's body parsing and becomes a JSON 413.
-                    raise HTTPException(413, TOO_LARGE)
-            return message
-
         with_csp = not scope["path"].startswith(DOCS_PATHS)
 
         async def send_with_headers(message: Message) -> None:
@@ -132,5 +101,62 @@ class SecurityMiddleware:
                 if with_csp:
                     out.setdefault("Content-Security-Policy", CSP)
             await send(message)
+
+        async def refuse(status: int, detail: str, **extra: str) -> None:
+            response = JSONResponse({"detail": detail}, status, headers=extra or None)
+            await response(scope, receive, send_with_headers)
+
+        host = headers.get("host", "")
+        if not self.any_host and _hostname(host) not in self.allowed_hosts:
+            response = PlainTextResponse(
+                "Host не разрешён. Добавьте его в MTI_ALLOWED_HOSTS.", status_code=400
+            )
+            await response(scope, receive, send_with_headers)
+            return
+        if scope["method"] in SAFE_METHODS:
+            await self.app(scope, receive, send_with_headers)
+            return
+
+        origin = headers.get("origin")
+        if origin is not None and urlsplit(origin).netloc.lower() != host.lower():
+            response = PlainTextResponse("Запрос с другого источника отклонён", 403)
+            await response(scope, receive, send_with_headers)
+            return
+
+        if scope["path"] in ANON_BODY_PATHS:
+            limit, too_large = ANON_BODY_BYTES, TOO_LARGE_FORM
+        elif self.authenticate is not None and not await self.authenticate(scope):
+            await refuse(401, LOGIN_REQUIRED, **{"WWW-Authenticate": "Bearer"})
+            return
+        else:
+            limit, too_large = MAX_BODY_BYTES, TOO_LARGE
+
+        declared = headers.get("content-length")
+        if declared is not None:
+            # isdigit() alone accepts "²" and other non-ASCII digits that int() rejects.
+            if not (declared.isascii() and declared.isdigit()):
+                await refuse(400, "Неверный Content-Length")
+                return
+            if int(declared) > limit:
+                await refuse(413, too_large)
+                return
+
+        received = 0
+
+        async def limited_receive() -> Message:
+            """Bodies without Content-Length (chunked) are cut off at the same limit.
+
+            Once the response has started, nothing buffers the body any more (an SSE
+            stream's disconnect listener only drops it), so messages pass through as they
+            are: a 413 is impossible then, and faking a disconnect makes uvicorn log errors.
+            """
+            nonlocal received
+            message = await receive()
+            if message["type"] == "http.request" and not started:
+                received += len(message.get("body", b""))
+                if received > limit:
+                    # An HTTPException survives FastAPI's body parsing and becomes a JSON 413.
+                    raise HTTPException(413, too_large)
+            return message
 
         await self.app(scope, limited_receive, send_with_headers)

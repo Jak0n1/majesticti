@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
+from starlette.datastructures import Headers
+from starlette.requests import cookie_parser
+from starlette.types import Scope
 
 from majesticti.api.runs import RunRegistry
 from majesticti.auth import AuthRepo, CurrentUser, LoginLimiter
@@ -44,15 +47,32 @@ class LoginRequiredError(Exception):
     """A page needs a logged-in user; the app answers with a redirect to /login."""
 
 
+async def user_from_headers(ctx: AppContext, authorization: str, cookie: str) -> CurrentUser | None:
+    """The user behind a `Bearer` API token or a session cookie, or None. Shared by the
+    route dependencies and the security middleware (which checks before reading a body)."""
+    if authorization[:7].lower() == "bearer ":
+        return await ctx.auth.token_user(authorization[7:].strip())
+    token = cookie_parser(cookie).get(SESSION_COOKIE)
+    return await ctx.auth.session_user(token) if token else None
+
+
 async def current_user(request: Request, ctx: Ctx) -> CurrentUser | None:
     """The user behind a session cookie or a `Bearer` API token, or None."""
     if not ctx.settings.auth_enabled:
         return None
-    header = request.headers.get("authorization", "")
-    if header[:7].lower() == "bearer ":
-        return await ctx.auth.token_user(header[7:].strip())
-    token = request.cookies.get(SESSION_COOKIE)
-    return await ctx.auth.session_user(token) if token else None
+    return await user_from_headers(
+        ctx, request.headers.get("authorization", ""), request.headers.get("cookie", "")
+    )
+
+
+async def may_send_body(scope: Scope) -> bool:
+    """SecurityMiddleware gate: a valid session or token (anyone when auth is off)."""
+    ctx: AppContext = scope["app"].state.ctx
+    if not ctx.settings.auth_enabled:
+        return True
+    headers = Headers(scope=scope)
+    user = await user_from_headers(ctx, headers.get("authorization", ""), headers.get("cookie", ""))
+    return user is not None
 
 
 async def require_user(

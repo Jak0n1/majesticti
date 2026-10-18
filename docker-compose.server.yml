@@ -20,7 +20,9 @@ services:
       MTI_TRUSTED_PROXIES: "*"
 
   caddy:
-    image: caddy:2
+    # Pinned: `handle_errors 413` in deploy/Caddyfile needs Caddy 2.8+, and a cached old
+    # caddy:2 image would refuse the config.
+    image: caddy:2.10
     restart: unless-stopped
     depends_on:
       majesticti:

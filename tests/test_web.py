@@ -8,13 +8,17 @@ from typing import Any
 
 from fakes import make_connector
 from test_api import client_for, run_check
+from test_auth import PASSWORD
 
 from majesticti.core.extract import MAX_INPUT_BYTES
 from majesticti.core.models import SourceVerdict, Trust
 from majesticti.web.security import (
+    ANON_BODY_BYTES,
+    LOGIN_REQUIRED,
     MAX_BODY_BYTES,
     MAX_BODY_MIB,
     TOO_LARGE,
+    TOO_LARGE_FORM,
     SecurityMiddleware,
 )
 
@@ -136,12 +140,18 @@ async def test_static_is_served_from_the_package(tmp_path: Path) -> None:
 
 
 async def _raw_post(
-    app: Any, size: int, *, declare: bool, extra_headers: list[tuple[bytes, bytes]] | None = None
-) -> tuple[int, int, bytes]:
-    """POST `size` bytes straight through ASGI; returns (status, bytes read, response body)."""
+    app: Any,
+    size: int,
+    *,
+    declare: bool,
+    path: str = "/api/v1/check",
+    extra_headers: list[tuple[bytes, bytes]] | None = None,
+) -> tuple[int, int, dict[str, str], bytes]:
+    """POST `size` bytes straight through ASGI; returns (status, bytes read, headers, body)."""
     chunk = b"x" * 65536
     consumed = 0
     status_code = 0
+    response_headers: dict[str, str] = {}
     body = b""
 
     async def receive() -> dict[str, Any]:
@@ -155,6 +165,7 @@ async def _raw_post(
         nonlocal status_code, body
         if message["type"] == "http.response.start":
             status_code = message["status"]
+            response_headers.update((k.decode(), v.decode()) for k, v in message["headers"])
         elif message["type"] == "http.response.body":
             body += message.get("body", b"")
 
@@ -165,8 +176,8 @@ async def _raw_post(
     scope = {
         "type": "http",
         "method": "POST",
-        "path": "/api/v1/check",
-        "raw_path": b"/api/v1/check",
+        "path": path,
+        "raw_path": path.encode(),
         "query_string": b"",
         "headers": headers,
         "client": ("203.0.113.9", 1),
@@ -176,24 +187,66 @@ async def _raw_post(
         "root_path": "",
     }
     await app(scope, receive, send)
-    return status_code, consumed, body
+    return status_code, consumed, response_headers, body
 
 
-async def test_oversized_bodies_are_refused_before_login(tmp_path: Path) -> None:
-    """FastAPI reads the body before the auth dependency runs: without a limit anyone who can
-    reach the server makes it buffer arbitrary amounts of memory."""
-    too_large = {"detail": TOO_LARGE}
+HUGE = 50 << 20
+
+
+async def test_anonymous_bodies_are_refused_before_reading(tmp_path: Path) -> None:
+    """FastAPI parses a JSON body before the login dependency runs; a 7 MiB body of tiny
+    objects costs ~190 MB to parse. So anonymous requests get a 401 before any byte is read,
+    and only the login forms accept a (small) anonymous body."""
     holder = client_for(tmp_path, auth_enabled=True)
     async with holder:
-        status_code, consumed, body = await _raw_post(holder.app, 50 << 20, declare=True)
-        assert (status_code, consumed) == (413, 0)  # refused by Content-Length, nothing read
-        assert json.loads(body) == too_large
-        status_code, consumed, body = await _raw_post(holder.app, 50 << 20, declare=False)
-        assert status_code == 413 and consumed <= MAX_BODY_BYTES + 65536  # chunked: cut off
-        assert json.loads(body) == too_large  # same JSON shape on both paths
+        for declare in (True, False):
+            status_code, consumed, headers, body = await _raw_post(
+                holder.app, HUGE, declare=declare
+            )
+            assert (status_code, consumed) == (401, 0), declare
+            assert json.loads(body) == {"detail": LOGIN_REQUIRED}
+            assert headers["www-authenticate"] == "Bearer"
+            assert headers["x-frame-options"] == "DENY"  # early answers carry the headers too
+        forged = [(b"authorization", b"Bearer mti_forged")]
+        status_code, consumed, _, _ = await _raw_post(
+            holder.app, HUGE, declare=True, extra_headers=forged
+        )
+        assert (status_code, consumed) == (401, 0)
+
+        # the login form: anonymous, but capped at 16 KiB
+        status_code, consumed, _, body = await _raw_post(
+            holder.app, HUGE, declare=True, path="/login"
+        )
+        assert (status_code, consumed) == (413, 0) and json.loads(body) == {
+            "detail": TOO_LARGE_FORM
+        }
+        status_code, consumed, _, body = await _raw_post(
+            holder.app, HUGE, declare=False, path="/login"
+        )
+        assert status_code == 413 and consumed <= ANON_BODY_BYTES + 65536
+
+        # a logged-in user gets the full limit, refused the same way above it
+        auth = holder.app.state.ctx.auth
+        token = await auth.create_token(await auth.create_user("alice", PASSWORD), "t")
+        bearer = [(b"authorization", f"Bearer {token}".encode())]
+        status_code, consumed, headers, body = await _raw_post(
+            holder.app, HUGE, declare=True, extra_headers=bearer
+        )
+        assert (status_code, consumed) == (413, 0) and json.loads(body) == {"detail": TOO_LARGE}
+        assert headers["x-content-type-options"] == "nosniff"
+        status_code, consumed, _, body = await _raw_post(
+            holder.app, HUGE, declare=False, extra_headers=bearer
+        )
+        assert status_code == 413 and consumed <= MAX_BODY_BYTES + 65536
+        assert json.loads(body) == {"detail": TOO_LARGE}
+
+
+async def test_bad_content_length(tmp_path: Path) -> None:
+    async with client_for(tmp_path) as api:
+        app = api._transport.app  # type: ignore[attr-defined]
         for bogus in (b"abc", b"\xb2", b"-1", b"1e9"):  # "\xb2" is "²": isdigit() but not int()
-            status_code, consumed, body = await _raw_post(
-                holder.app, 0, declare=False, extra_headers=[(b"content-length", bogus)]
+            status_code, _, _, body = await _raw_post(
+                app, 0, declare=False, extra_headers=[(b"content-length", bogus)]
             )
             assert status_code == 400, bogus
             assert json.loads(body) == {"detail": "Неверный Content-Length"}
@@ -205,29 +258,39 @@ async def test_largest_legitimate_body_fits(tmp_path: Path) -> None:
     assert MAX_BODY_BYTES >= 6 * MAX_INPUT_BYTES
     worst = "\x01" * (MAX_INPUT_BYTES - 16) + " 8.8.8.8"
     cyrillic = ("отчёт " * (MAX_INPUT_BYTES // 11))[: MAX_INPUT_BYTES // 2 - 16] + " 8.8.8.8"
-    async with client_for(tmp_path, with_reports=True) as api:
+    holder = client_for(tmp_path, with_reports=True, auth_enabled=True)
+    async with holder as api:
+        auth = holder.app.state.ctx.auth
+        token = await auth.create_token(await auth.create_user("alice", PASSWORD), "t")
         for text in (worst, cyrillic):
             payload = json.dumps({"title": "большой отчёт", "text": text}, ensure_ascii=True)
             assert len(text.encode()) <= MAX_INPUT_BYTES < len(payload) <= MAX_BODY_BYTES
             response = await api.post(
-                "/api/v1/reports", content=payload, headers={"Content-Type": "application/json"}
+                "/api/v1/reports",
+                content=payload,
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
             )
             assert response.status_code == 201, response.text
 
 
-async def test_body_over_limit_after_response_start_ends_quietly() -> None:
-    """An SSE stream reads the body to notice disconnects after its response has started;
-    an exception there would only produce a 500 traceback."""
+async def test_body_after_response_start_passes_through() -> None:
+    """Once a response has started (e.g. an SSE stream's disconnect listener), nothing buffers
+    the body: messages pass through untouched. A 413 is impossible then, and a faked
+    disconnect made uvicorn log "ASGI callable returned without completing response"."""
     seen: list[str] = []
+    sent = 0
 
     async def streaming_app(scope: Any, receive: Any, send: Any) -> None:
         await send({"type": "http.response.start", "status": 200, "headers": []})
         while (message := await receive())["type"] != "http.disconnect":
             seen.append(message["type"])
-        seen.append("disconnect")
 
     async def receive() -> dict[str, Any]:
-        return {"type": "http.request", "body": b"x" * (1 << 20), "more_body": True}
+        nonlocal sent
+        if sent < 10:  # 10 MiB, over the 7 MiB limit
+            sent += 1
+            return {"type": "http.request", "body": b"x" * (1 << 20), "more_body": True}
+        return {"type": "http.disconnect"}
 
     async def send(message: dict[str, Any]) -> None:
         return None
@@ -235,15 +298,17 @@ async def test_body_over_limit_after_response_start_ends_quietly() -> None:
     middleware = SecurityMiddleware(streaming_app, allowed_hosts=frozenset({"127.0.0.1"}))
     scope = {
         "type": "http",
-        "method": "GET",
+        "method": "POST",
         "path": "/api/v1/check/x/stream",
         "headers": [(b"host", b"127.0.0.1")],
     }
     await middleware(scope, receive, send)
-    assert seen[-1] == "disconnect" and len(seen) == MAX_BODY_MIB + 1
+    assert seen == ["http.request"] * 10
 
 
 def test_caddy_limit_matches_the_app() -> None:
     caddyfile = (Path(__file__).parent.parent / "deploy" / "Caddyfile").read_text()
     assert f"max_size {MAX_BODY_MIB}MiB" in caddyfile  # MiB: Caddy's "MB" is decimal
-    assert f"больше {MAX_BODY_MIB} МБ" in caddyfile and TOO_LARGE.split("(")[1] in caddyfile
+    assert TOO_LARGE in caddyfile
+    compose = (Path(__file__).parent.parent / "docker-compose.server.yml").read_text()
+    assert "image: caddy:2.10" in compose  # handle_errors <status> needs Caddy ≥ 2.8
