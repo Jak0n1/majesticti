@@ -1,0 +1,23 @@
+{
+ "cpes": [
+  "cpe:/a:f5:nginx:1.25.5",
+  "cpe:/a:openbsd:openssh:9.6p1",
+  "cpe:/o:canonical:ubuntu_linux"
+ ],
+ "hostnames": [
+  "powered-by.atomicnetworks.co"
+ ],
+ "ip": "45.61.170.105",
+ "ports": [
+  22,
+  80,
+  7443
+ ],
+ "tags": [
+  "c2",
+  "eol-product"
+ ],
+ "vulns": [
+  "CVE-2025-23419"
+ ]
+}

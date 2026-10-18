@@ -19,6 +19,7 @@ from majesticti.connectors.malwarebazaar import MalwareBazaarConnector
 from majesticti.connectors.opentip import OpenTipConnector
 from majesticti.connectors.otx import OtxConnector
 from majesticti.connectors.rdap import RdapConnector, parse_whois
+from majesticti.connectors.shodan import ShodanConnector, _software
 from majesticti.connectors.threatfox import ThreatFoxConnector
 from majesticti.connectors.urlhaus import UrlhausConnector
 from majesticti.core.models import AggregateVerdict, Ioc, IocType, SourceVerdict
@@ -565,3 +566,49 @@ async def test_otx_requests(client: httpx.AsyncClient) -> None:
     respx.get(f"{api}/IPv6/2001:db8::1/general").mock(return_value=httpx.Response(404))
     v6 = await c.lookup(ioc("2001:db8::1", IocType.IPV6), client)
     assert v6.verdict is SourceVerdict.NOT_FOUND
+
+
+TF_IP_SHODAN = "45.61.170.105"  # C2 from the acceptance set, tagged "c2" by Shodan
+
+
+# --- Shodan InternetDB (recorded) ------------------------------------------------------------
+
+
+def test_shodan_recorded() -> None:
+    c = ShodanConnector()
+    c2 = c.parse(ioc(TF_IP_SHODAN, IocType.IPV4), load("shodan", "ip_c2"))
+    assert c2.verdict is SourceVerdict.SUSPICIOUS and c2.trust.value == "low"
+    assert c2.summary.startswith("Shodan отмечает: c2 · порты 22, 80, 7443 · nginx 1.25.5")
+    assert c2.details["vulns"] == ["CVE-2025-23419"] and c2.tags == ["c2", "eol-product"]
+    assert c2.evidence_url == f"https://www.shodan.io/host/{TF_IP_SHODAN}"
+    # informational trust: a signal next to "unknown", never "malicious"
+    agg = aggregate(c2.ioc, [c2])
+    assert agg.verdict is AggregateVerdict.UNKNOWN and agg.suspicious_sources == ["shodan"]
+
+    known = c.parse(ioc("8.8.8.8", IocType.IPV4), load("shodan", "ip_known"))
+    assert known.verdict is SourceVerdict.UNRATED and known.summary == "порты 53, 443"
+    assert [r.value for r in known.related] == ["demo-int.us1.dev.ridewithvia.com", "dns.google"]
+    missing = c.parse(ioc("192.0.2.1", IocType.IPV4), load("shodan", "not_found"))
+    assert missing.verdict is SourceVerdict.NOT_FOUND
+    bare = c.parse(ioc("192.0.2.2", IocType.IPV4), {"ip": "192.0.2.2", "ports": [], "tags": []})
+    assert bare.summary == "Хост известен Shodan, открытых портов нет"
+
+
+def test_shodan_software_names() -> None:
+    assert _software("cpe:/a:f5:nginx:1.25.5") == "nginx 1.25.5"
+    assert _software("cpe:/o:canonical:ubuntu_linux") == "ubuntu linux"
+    assert _software("garbage") == "garbage"
+
+
+@respx.mock
+async def test_shodan_requests(client: httpx.AsyncClient) -> None:
+    route = respx.get("https://internetdb.shodan.io/192.0.2.1").mock(
+        return_value=httpx.Response(404, json={"detail": "No information available"})
+    )
+    c = ShodanConnector()
+    assert c.configured and not c.supports(ioc("evil.ru", IocType.DOMAIN))
+    result = await c.lookup(ioc("192.0.2.1", IocType.IPV4), client)
+    assert result.verdict is SourceVerdict.NOT_FOUND and route.called
+    respx.get("https://internetdb.shodan.io/192.0.2.3").mock(return_value=httpx.Response(403))
+    denied = await c.lookup(ioc("192.0.2.3", IocType.IPV4), client)
+    assert denied.verdict is SourceVerdict.ERROR

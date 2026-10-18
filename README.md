@@ -15,7 +15,7 @@ Self-hosted, open-source, свои ключи. Источники подобра
 - **Одно поле ввода.** Индикатор, список или свободный текст до 1 МБ. Понимает обезвреженные записи
   (`hxxp://evil[.]ru`, `1.2.3[.]4`, `evil(.)com`), IDN-домены, отсеивает частные адреса и служебные домены.
 - **Источники:** URLhaus, MalwareBazaar, ThreatFox (abuse.ch), Kaspersky OpenTIP, AlienVault OTX,
-  crt.sh, RDAP/WHOIS (в том числе .ru, .su, .рф). Опрашиваются параллельно, результаты появляются по мере готовности.
+  crt.sh, RDAP/WHOIS (в том числе .ru, .su, .рф), Shodan InternetDB (порты, ПО, CVE). Опрашиваются параллельно, результаты появляются по мере готовности.
 - **Честный вердикт:** вредоносный / неизвестно / чистый. «Не найден» — это «неизвестно», а не «чисто»;
   чистым объект делает только ваш allowlist. Подсветка подозрительных сигналов и противоречий источников.
   Подробно — [`docs/verdict.md`](docs/verdict.md).
@@ -181,7 +181,7 @@ or a chunk of a log, email or report: it extracts IPs, domains, URLs and hashes 
 queries threat-intelligence sources in parallel and shows an aggregate verdict next to every source's own answer.
 
 - Sources: URLhaus, MalwareBazaar, ThreatFox (abuse.ch), Kaspersky OpenTIP, AlienVault OTX, crt.sh,
-  RDAP/WHOIS — chosen to work from Russia without payment. Bring your own API keys.
+  RDAP/WHOIS, Shodan InternetDB — chosen to work from Russia without payment. Bring your own API keys.
 - Three-state verdict: *malicious* (a high-trust source says so) / *unknown* (default — "not found" is never
   "clean") / *benign* (only via your own allowlist). No averaged score.
 - Case tags, history, private checks, CSV/JSON export, REST API with SSE streaming, offline-friendly UI.
