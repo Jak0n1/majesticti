@@ -1,7 +1,8 @@
 """crt.sh — Certificate Transparency search (TZ §5.7.1). No key; informational only.
 
 No official API: the web UI's JSON output is used. The service is slow and sometimes
-returns an empty body or 502/503, hence the long timeout and the explicit empty check.
+returns an empty body or 502/503, hence the explicit empty check. Outages are absorbed by
+the orchestrator's circuit breaker, so the timeout stays moderate (big answers take ~5 s).
 """
 
 import re
@@ -26,7 +27,7 @@ class CrtShConnector(ApiConnector):
     title = "crt.sh (Certificate Transparency)"
     supported_types = frozenset({IocType.DOMAIN})
     trust = Trust.LOW
-    timeout = 30.0
+    timeout = 15.0
     cache_ttl = timedelta(days=7)
     max_concurrency = 2
 

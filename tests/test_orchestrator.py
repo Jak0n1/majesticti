@@ -9,7 +9,7 @@ from fakes import make_connector
 from majesticti.connectors.base import Connector
 from majesticti.core.cache import MemoryCache
 from majesticti.core.models import Ioc, IocType, SourceResult, SourceVerdict
-from majesticti.core.orchestrator import Orchestrator
+from majesticti.core.orchestrator import CircuitBreaker, Orchestrator
 from majesticti.core.quota import MemoryQuota
 
 IP = Ioc(value="8.8.8.8", type=IocType.IPV4)
@@ -148,3 +148,54 @@ async def test_closing_stream_cancels_pending_lookups(client: httpx.AsyncClient)
     first = await anext(stream)
     await stream.aclose()
     assert first.source == "fast" and slow.cancelled
+
+
+# --- circuit breaker ------------------------------------------------------------------------
+
+IPS = [Ioc(value=f"8.8.8.{n}", type=IocType.IPV4) for n in range(1, 7)]
+
+
+def outage(source: str = "s", code: str = "timeout") -> SourceResult:
+    return SourceResult(
+        source=source,
+        ioc=IP,
+        verdict=SourceVerdict.ERROR,
+        details={"error": code},
+        fetched_at=datetime.now(UTC),
+    )
+
+
+async def test_breaker_skips_a_source_that_keeps_failing(client: httpx.AsyncClient) -> None:
+    """Twenty domains against a down crt.sh must not cost twenty timeouts."""
+    down = make_connector("down", exc=httpx.ConnectError("refused"), max_concurrency=1)
+    ok = make_connector("ok", verdict=SourceVerdict.NOT_FOUND)
+    results = await collect(orchestrator([down, ok], client), IPS)
+    by_code = [r.details.get("error") for r in results if r.source == "down"]
+    assert down.calls == 3  # threshold; the rest waited in the queue and were skipped
+    assert sorted(by_code) == ["circuit_open"] * 3 + ["network"] * 3
+    skipped = next(r for r in results if r.details.get("error") == "circuit_open")
+    assert "временно недоступен" in skipped.summary
+    assert all(r.verdict is SourceVerdict.NOT_FOUND for r in results if r.source == "ok")
+
+
+async def test_breaker_reopens_after_cooldown_and_resets_on_success() -> None:
+    clock = [0.0]
+    breaker = CircuitBreaker(threshold=2, cooldown=60, clock=lambda: clock[0])
+    breaker.record(outage())
+    breaker.record(outage(code="http_502"))
+    assert breaker.is_open("s") and not breaker.is_open("other")
+    clock[0] = 61
+    assert not breaker.is_open("s")  # tried again after the cooldown
+    breaker.record(outage())
+    breaker.record(outage().model_copy(update={"verdict": SourceVerdict.NOT_FOUND}))
+    breaker.record(outage())
+    assert not breaker.is_open("s")  # a real answer in between resets the count
+
+
+def test_breaker_ignores_errors_that_are_not_outages() -> None:
+    breaker = CircuitBreaker(threshold=1)
+    for code in ("http_404", "auth", "parse", "api_status", "daily_limit"):
+        breaker.record(outage(code=code))
+    assert not breaker.is_open("s")
+    breaker.record(outage(code="unavailable"))
+    assert breaker.is_open("s")

@@ -6,7 +6,8 @@ to the UI over SSE. A slow or failing source never blocks or breaks the others.
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Collection, Sequence
+import time
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 
 import httpx
 
@@ -28,6 +29,50 @@ CACHEABLE = frozenset(
 )
 
 
+# Error codes (Connector.lookup / timeout) that mean "the source is down", not "bad answer".
+OUTAGE_CODES = frozenset({"timeout", "unavailable", "network"})
+
+
+class CircuitBreaker:
+    """Stops asking a source after `threshold` outages in a row, for `cooldown` seconds.
+
+    Without it, a source that is down costs its full timeout on every IOC: twenty domains
+    against an overloaded crt.sh meant five minutes of waiting. Any real answer resets the
+    count; after the cooldown the source is tried again.
+    """
+
+    def __init__(
+        self,
+        threshold: int = 3,
+        cooldown: float = 300.0,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._threshold = threshold
+        self._cooldown = cooldown
+        self._clock = clock
+        self._failures: dict[str, int] = {}
+        self._open_until: dict[str, float] = {}
+
+    def is_open(self, source: str) -> bool:
+        until = self._open_until.get(source)
+        return until is not None and self._clock() < until
+
+    def record(self, result: SourceResult) -> None:
+        code = str(result.details.get("error") or "")
+        outage = result.verdict is SourceVerdict.ERROR and (
+            code in OUTAGE_CODES or code.startswith("http_5")
+        )
+        if not outage:
+            self._failures.pop(result.source, None)
+            return
+        failures = self._failures.get(result.source, 0) + 1
+        if failures >= self._threshold:
+            self._open_until[result.source] = self._clock() + self._cooldown
+            failures = 0
+            logger.warning("source %s is failing, skipped for %.0fs", result.source, self._cooldown)
+        self._failures[result.source] = failures
+
+
 class Orchestrator:
     def __init__(
         self,
@@ -36,12 +81,14 @@ class Orchestrator:
         cache: ResultCache,
         quota: QuotaTracker,
         default_timeout: float,
+        breaker: CircuitBreaker | None = None,
     ) -> None:
         self.connectors = [c for c in connectors if c.configured]
         self._client = client
         self._cache = cache
         self._quota = quota
         self._default_timeout = default_timeout
+        self._breaker = breaker or CircuitBreaker()
         self._semaphores = {c.name: asyncio.Semaphore(c.max_concurrency) for c in self.connectors}
 
     def plan(
@@ -84,6 +131,14 @@ class Orchestrator:
             if use_cache and (cached := await self._cache.get(connector.name, ioc)) is not None:
                 return cached
             async with self._semaphores[connector.name]:
+                # Checked after the queue: requests waiting behind failures skip too.
+                if self._breaker.is_open(connector.name):
+                    return connector.error(
+                        ioc,
+                        "Источник временно недоступен: пропущен после нескольких сбоев подряд, "
+                        "повторим через несколько минут",
+                        "circuit_open",
+                    )
                 # Quota is counted only for real requests, never for cache hits.
                 if connector.daily_limit is not None and not await self._quota.try_acquire(
                     connector.name, connector.daily_limit
@@ -101,7 +156,8 @@ class Orchestrator:
                         connector.lookup(ioc, self._client), timeout=timeout
                     )
                 except TimeoutError:
-                    return connector.error(ioc, "Таймаут ответа источника", "timeout")
+                    result = connector.error(ioc, "Таймаут ответа источника", "timeout")
+                self._breaker.record(result)
             if store_cache and result.verdict in CACHEABLE:
                 await self._cache.set(result, connector.cache_ttl_for(ioc))
             return result

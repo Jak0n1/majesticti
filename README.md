@@ -116,6 +116,7 @@ crt.sh и RDAP/WHOIS работают без ключей. Источник бе
 | [`docs/verdict.md`](docs/verdict.md) | логика вердикта, сигналы, противоречия, allowlist, примеры |
 | [`docs/api.md`](docs/api.md) | REST API и поток результатов; интерактивно — `/docs` на запущенном сервере |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | разработка, шаблон нового источника, чек-лист PR |
+| [`docs/acceptance.md`](docs/acceptance.md) | приёмка MVP: критерии ТЗ, ретро-тест на 50 IOC |
 | [`CHANGELOG.md`](CHANGELOG.md) | изменения по версиям |
 | [`TZ.md`](TZ.md) | техническое задание |
 
