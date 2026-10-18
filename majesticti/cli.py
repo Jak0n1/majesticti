@@ -71,7 +71,7 @@ async def _users(args: argparse.Namespace) -> int:
             print(f"Пользователь {args.username.lower()} создан")
         elif args.action == "passwd":
             await auth.set_password(args.username, _read_password(args.generate))
-            print("Пароль изменён, все сеансы пользователя завершены")
+            print("Пароль изменён: все сеансы пользователя завершены, API-токены отозваны")
         elif args.action in ("disable", "enable"):
             await auth.set_active(args.username, args.action == "enable")
             print(
@@ -104,7 +104,9 @@ def main(argv: list[str] | None = None) -> int:
     add.add_argument("--admin", action="store_true", help="administrator")
     add.add_argument("--generate", action="store_true", help="generate and print a password")
     actions.add_parser("list", help="list users")
-    passwd = actions.add_parser("passwd", help="reset a password, ends the user's sessions")
+    passwd = actions.add_parser(
+        "passwd", help="reset a password; ends the user's sessions and revokes API tokens"
+    )
     passwd.add_argument("username")
     passwd.add_argument("--generate", action="store_true", help="generate and print a password")
     for action, text in (

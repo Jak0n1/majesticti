@@ -47,7 +47,7 @@ curl -s -H "Authorization: Bearer $MTI_TOKEN" https://ti.corp.local/api/v1/sourc
 
 ```bash
 curl -s -X POST http://127.0.0.1:8000/api/v1/check \
-  -H 'content-type: application/json' \
+  -H "Authorization: Bearer $MTI_TOKEN" -H 'content-type: application/json' \
   -d '{"input": "C2 hxxp://evil[.]ru/gate, 8.8.8.8, 10.0.0.5", "case_tag": "INC-1"}'
 ```
 
@@ -88,7 +88,7 @@ curl -s -X POST http://127.0.0.1:8000/api/v1/check \
 ## Поток результатов (SSE)
 
 ```bash
-curl -N http://127.0.0.1:8000/api/v1/check/<id>/stream
+curl -N -H "Authorization: Bearer $MTI_TOKEN" http://127.0.0.1:8000/api/v1/check/<id>/stream
 ```
 
 ```

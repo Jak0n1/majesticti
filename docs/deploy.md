@@ -157,6 +157,9 @@ docker compose ps        # majesticti — healthy, caddy — running
 docker compose exec majesticti mti user add ivanov --admin       # спросит пароль (от 10 символов)
 docker compose exec majesticti mti user add petrova --generate   # сгенерирует и покажет пароль
 docker compose exec majesticti mti user list
+docker compose exec majesticti mti user disable petrova   # отключить: сеансы и токены удаляются сразу
+docker compose exec majesticti mti user enable petrova    # вернуть отключённую учётку
+docker compose exec majesticti mti user passwd ivanov     # сброс пароля (сеансы и токены — тоже)
 ```
 
 Пароль передайте человеку лично; сменить его он может сам в «Профиле». Там же каждый выпускает себе API-токен
@@ -169,7 +172,7 @@ docker compose exec majesticti mti user list
 3. Проверка `8.8.8.8` — ответы источников приходят за несколько секунд, у RDAP — «Google LLC».
 4. С другой машины команды портал тоже открывается.
 
-Если что-то не так — раздел 11.
+Если что-то не так — раздел 11; за работой портала дальше — раздел 12.
 
 ## 9. Обновление
 
@@ -237,7 +240,20 @@ docker compose start majesticti
 
 Логи: `docker compose logs -f majesticti` (ключи в логах маскируются).
 
-## 12. Чек-лист безопасности
+## 12. Мониторинг
+
+| Что смотреть | Как |
+|---|---|
+| Жив ли портал | `GET https://ti.corp.local/api/v1/health` без входа: `200 {"status":"ok"}`, при проблеме с базой — `503`. Docker сам проверяет его каждые 30 с (`docker compose ps` → `healthy`) |
+| Перезапуски | `docker compose ps` (столбец STATUS), `docker inspect -f '{{.RestartCount}}' $(docker compose ps -q majesticti)` |
+| Источники | страница «Источники»: ключ задан, квота OpenTIP; в карточках проверок — «Ключ API отклонён», «Лимит исчерпан», «временно недоступен» |
+| Логи | `docker compose logs majesticti` — JSON по строке; предупреждения `source … is failing` (источник пропущен на 5 минут), `housekeeping: removed …` (очистка истории) |
+| Место на диске | `docker system df -v` — том `…_majesticti-data` |
+
+Если в компании есть мониторинг (Zabbix, Prometheus blackbox и т. п.) — достаточно проверки `/api/v1/health` по
+HTTPS и сигнала, если ответ не `200` несколько минут подряд.
+
+## 13. Чек-лист безопасности
 
 - [ ] Портал по `v0.2.4` или новее, не по ветке `main`
 - [ ] `chmod 600 .env`; `deploy/certs/key.pem` — владелец `root`, права `600`

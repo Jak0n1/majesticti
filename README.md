@@ -6,7 +6,7 @@ threat intelligence и покажет сводный вердикт и отве�
 
 Self-hosted, open-source, свои ключи. Источники подобраны так, чтобы работать **из РФ** без оплаты.
 
-> 🚧 Версия 0.1 (MVP), ранняя разработка. Спецификация — [`TZ.md`](TZ.md).
+> 🚧 Версия 0.2: обкатывается командой, ранняя разработка. Спецификация — [`TZ.md`](TZ.md).
 
 *English summary is [below](#english).*
 
@@ -103,7 +103,8 @@ docker compose up -d
 ```bash
 uv sync --no-dev
 cp .env.example .env
-uv run mti serve            # http://127.0.0.1:8000
+uv run mti user add <имя> --admin   # вход нужен по умолчанию (или MTI_AUTH_ENABLED=false — только для себя)
+uv run mti serve                    # http://127.0.0.1:8000
 ```
 
 База SQLite создаётся в `./data/`, миграции применяются при старте.
@@ -130,6 +131,7 @@ crt.sh и RDAP/WHOIS работают без ключей. Источник бе
 |---|---|---|
 | `MTI_HOST` / `MTI_PORT` | `127.0.0.1` / `8000` | адрес сервера (в Docker порт публикуется на 127.0.0.1) |
 | `MTI_ALLOWED_HOSTS` | `127.0.0.1,localhost` | имена хостов, на которые отвечает сервер (защита от DNS rebinding) |
+| `MTI_TRUSTED_PROXIES` | `127.0.0.1` | чьим заголовкам `X-Forwarded-*` верить (адрес клиента, https); серверный compose ставит `*` — туда может обратиться только Caddy |
 | `MTI_DATABASE_URL` | `sqlite+aiosqlite:///./data/majesticti.db` | база данных |
 | `MTI_MAX_IOCS_PER_CHECK` | `100` | индикаторов за одну проверку |
 | `MTI_SOURCE_TIMEOUT` | `10` | таймаут источника, секунды |
@@ -195,7 +197,10 @@ queries threat-intelligence sources in parallel and shows an aggregate verdict n
 
 ```bash
 cp .env.example .env && docker compose up -d   # → http://127.0.0.1:8000
+docker compose exec majesticti mti user add <name> --admin
 ```
+
+Team server with HTTPS: [`docs/deploy.md`](docs/deploy.md).
 
 The UI and docs are in Russian; the code and API are in English.
 
