@@ -108,6 +108,10 @@ def create_app(
         version=__version__,
         description="Портал «одного окна» для проверки индикаторов компрометации",
         lifespan=lifespan,
+        # Swagger UI runs CDN scripts in the portal's origin (no CSP there): only on request.
+        docs_url="/docs" if settings.api_docs else None,
+        redoc_url=None,
+        openapi_url="/openapi.json" if settings.api_docs else None,
     )
     app.include_router(public_router)
     app.include_router(router)

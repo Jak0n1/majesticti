@@ -112,8 +112,7 @@ async def test_health_and_openapi(api: httpx.AsyncClient) -> None:
     health = await api.get("/api/v1/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok" and health.json()["database"] == "ok"
-    schema = (await api.get("/openapi.json")).json()
-    assert "/api/v1/check/{check_id}/stream" in schema["paths"]
+    assert (await api.get("/openapi.json")).status_code == 404  # off unless MTI_API_DOCS
 
 
 async def test_extract(api: httpx.AsyncClient) -> None:

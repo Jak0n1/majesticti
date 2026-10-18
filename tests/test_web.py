@@ -40,8 +40,14 @@ async def test_pages_render_with_security_headers(tmp_path: Path) -> None:
             assert (await api.get(f"/static/{asset}")).status_code == 200
         api_response = await api.get("/api/v1/health")
         assert "content-security-policy" in api_response.headers
+        assert (await api.get("/docs")).status_code == 404  # off by default (CDN scripts)
+        assert 'href="/docs"' not in (await api.get("/")).text
+    async with client_for(tmp_path, api_docs=True) as api:
         docs = await api.get("/docs")
         assert docs.status_code == 200 and "content-security-policy" not in docs.headers
+        assert 'href="/docs"' in (await api.get("/")).text
+        schema = (await api.get("/openapi.json")).json()
+        assert "/api/v1/check/{check_id}/stream" in schema["paths"]
 
 
 async def test_check_page_is_a_shell_for_the_script(tmp_path: Path) -> None:

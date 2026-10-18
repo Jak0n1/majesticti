@@ -96,7 +96,7 @@ jobs:
           # login; a Secure cookie proves the app sees https through the proxy
           $C -D headers.txt -o /dev/null -c jar.txt https://ti.test/login \
             --data-urlencode "username=ci" --data-urlencode "password=$pass" --data "next=/"
-          grep -i '^set-cookie: mti_session=.*secure' headers.txt
+          grep -i '^set-cookie: __Host-mti_session=.*secure' headers.txt  # __Host- over https
           $C -b jar.txt https://ti.test/api/v1/sources | grep -q '"name"'
           test "$($C -o /dev/null -w '%{http_code}' https://ti.test/api/v1/sources)" = "401"
           # Caddy's own config: the body limit (7 MiB) and the JSON 413 handler are accepted

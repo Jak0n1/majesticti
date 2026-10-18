@@ -15,7 +15,15 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from majesticti import __version__
-from majesticti.api.deps import SESSION_COOKIE, AppContext, Ctx, PageUser
+from majesticti.api.deps import (
+    SECURE_SESSION_COOKIE,
+    SESSION_COOKIE,
+    AppContext,
+    Ctx,
+    PageUser,
+    SessionUser,
+    session_cookie,
+)
 from majesticti.api.routes import can_delete, list_sources
 from majesticti.auth import AuthError, CurrentUser
 from majesticti.core.extract import defang
@@ -24,6 +32,7 @@ TEMPLATES = Jinja2Templates(directory=str(files("majesticti.web").joinpath("temp
 TEMPLATES.env.globals["version"] = __version__
 
 MAX_FORM_BYTES = 16 * 1024
+MAX_ID = 2**63 - 1  # SQLite INTEGER; bigger path ids were a 500 (OverflowError)
 
 router = APIRouter(include_in_schema=False)
 
@@ -39,7 +48,12 @@ def _page(
     return TEMPLATES.TemplateResponse(
         request,
         name,
-        {"user": user, "auth_enabled": ctx.settings.auth_enabled, **context},
+        {
+            "user": user,
+            "auth_enabled": ctx.settings.auth_enabled,
+            "api_docs": ctx.settings.api_docs,
+            **context,
+        },
         status_code=status_code,
     )
 
@@ -130,7 +144,9 @@ async def reports_page(request: Request, ctx: Ctx, user: PageUser, q: str = "") 
 
 
 @router.get("/reports/{report_id}", response_class=HTMLResponse)
-async def report_page(request: Request, ctx: Ctx, user: PageUser, report_id: int) -> HTMLResponse:
+async def report_page(
+    request: Request, ctx: Ctx, user: PageUser, report_id: Annotated[int, Path(ge=1, le=MAX_ID)]
+) -> HTMLResponse:
     report = await ctx.reports.get(report_id)
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Отчёт не найден")
@@ -147,7 +163,9 @@ async def report_page(request: Request, ctx: Ctx, user: PageUser, report_id: int
 
 
 @router.post("/reports/{report_id}/delete")
-async def delete_report_page(ctx: Ctx, user: PageUser, report_id: int) -> Response:
+async def delete_report_page(
+    ctx: Ctx, user: PageUser, report_id: Annotated[int, Path(ge=1, le=MAX_ID)]
+) -> Response:
     report = await ctx.reports.get(report_id)
     if report is not None:
         if not can_delete(report, user):
@@ -203,13 +221,14 @@ async def login(request: Request, ctx: Ctx) -> Response:
         return fail("Неверное имя пользователя или пароль", 401)
     ctx.limiter.succeeded(keys[0])
     response = RedirectResponse(target, status_code=303)
+    https = request.url.scheme == "https"
     response.set_cookie(
-        SESSION_COOKIE,
+        session_cookie(https),
         await ctx.auth.start_session(user.id),
         max_age=ctx.settings.session_hours * 3600,
         httponly=True,
         samesite="lax",
-        secure=request.url.scheme == "https",
+        secure=https,  # required by the __Host- prefix
         path="/",
     )
     return response
@@ -217,10 +236,11 @@ async def login(request: Request, ctx: Ctx) -> Response:
 
 @router.post("/logout")
 async def logout(request: Request, ctx: Ctx) -> Response:
-    if token := request.cookies.get(SESSION_COOKIE):
+    if token := request.cookies.get(session_cookie(request.url.scheme == "https")):
         await ctx.auth.end_session(token)
     response = RedirectResponse("/login" if ctx.settings.auth_enabled else "/", status_code=303)
     response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(SECURE_SESSION_COOKIE, path="/", secure=True)
     return response
 
 
@@ -253,16 +273,27 @@ async def _profile(
 
 
 @router.get("/profile", response_class=HTMLResponse)
-async def profile(request: Request, ctx: Ctx, user: PageUser) -> Response:
+async def profile(request: Request, ctx: Ctx, user: SessionUser) -> Response:
     if user is None:  # auth is off: there is no account to manage
         return RedirectResponse("/", status_code=303)
     return await _profile(request, ctx, user)
 
 
 @router.post("/profile/password", response_class=HTMLResponse)
-async def change_password(request: Request, ctx: Ctx, user: PageUser) -> Response:
+async def change_password(request: Request, ctx: Ctx, user: SessionUser) -> Response:
     if user is None:
         return RedirectResponse("/", status_code=303)
+    # Guessing the current password from a hijacked session is limited like logins.
+    key = f"password:{user.id}"
+    if (wait := ctx.limiter.retry_after(key)) > 0:
+        minutes = int(wait // 60) + 1
+        return await _profile(
+            request,
+            ctx,
+            user,
+            error=f"Слишком много неверных паролей. Попробуйте через {minutes} мин.",
+            status_code=429,
+        )
     form = await _form(request)
     if form.get("new", "") != form.get("repeat", ""):
         return await _profile(
@@ -271,15 +302,22 @@ async def change_password(request: Request, ctx: Ctx, user: PageUser) -> Respons
     try:
         await ctx.auth.change_password(user.id, form.get("current", ""), form.get("new", ""))
     except AuthError as exc:
+        if "Текущий пароль" in str(exc):
+            ctx.limiter.failed(key)
         return await _profile(request, ctx, user, error=str(exc), status_code=400)
-    await ctx.auth.end_other_sessions(user.id, keep=request.cookies.get(SESSION_COOKIE))
+    ctx.limiter.succeeded(key)
+    keep = request.cookies.get(session_cookie(request.url.scheme == "https"))
+    await ctx.auth.end_other_sessions(user.id, keep=keep)
     return await _profile(
-        request, ctx, user, message="Пароль изменён. Другие сеансы этой учётки завершены."
+        request,
+        ctx,
+        user,
+        message="Пароль изменён. Другие сеансы этой учётки завершены, API-токены отозваны.",
     )
 
 
 @router.post("/profile/tokens", response_class=HTMLResponse)
-async def create_token(request: Request, ctx: Ctx, user: PageUser) -> Response:
+async def create_token(request: Request, ctx: Ctx, user: SessionUser) -> Response:
     if user is None:
         return RedirectResponse("/", status_code=303)
     form = await _form(request)
@@ -288,7 +326,9 @@ async def create_token(request: Request, ctx: Ctx, user: PageUser) -> Response:
 
 
 @router.post("/profile/tokens/{token_id}/revoke")
-async def revoke_token(ctx: Ctx, user: PageUser, token_id: int) -> Response:
+async def revoke_token(
+    ctx: Ctx, user: SessionUser, token_id: Annotated[int, Path(ge=1, le=MAX_ID)]
+) -> Response:
     if user is not None:
         await ctx.auth.revoke_token(user.id, token_id)
     return RedirectResponse("/profile", status_code=303)

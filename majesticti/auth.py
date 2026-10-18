@@ -86,7 +86,13 @@ class LoginLimiter:
 
     Keys are the username and the client address, so neither guessing one account from
     many addresses nor many accounts from one address works. In memory: one process.
+
+    Memory is bounded: checking a key never stores it, keys are truncated, and the table is
+    capped — otherwise anonymous logins with ever-new long usernames grow it without end.
     """
+
+    MAX_KEY_LENGTH = 80
+    MAX_KEYS = 10_000
 
     def __init__(
         self,
@@ -100,10 +106,30 @@ class LoginLimiter:
         self._failures: dict[str, list[float]] = {}
 
     def _recent(self, key: str) -> list[float]:
+        """Failures of `key` inside the window. Never inserts a key."""
+        key = key[: self.MAX_KEY_LENGTH]
+        times = self._failures.get(key)
+        if times is None:
+            return []
         cutoff = self._clock() - self._window
-        recent = [t for t in self._failures.get(key, []) if t > cutoff]
-        self._failures[key] = recent
+        recent = [t for t in times if t > cutoff]
+        if recent:
+            self._failures[key] = recent
+        else:
+            del self._failures[key]
         return recent
+
+    def _make_room(self) -> None:
+        """Drop expired keys; if still full, the ones whose last failure is oldest."""
+        cutoff = self._clock() - self._window
+        for key in [k for k, times in self._failures.items() if times[-1] <= cutoff]:
+            del self._failures[key]
+        # Free 10% at once, so a flood does not sort the whole table on every failure.
+        overflow = len(self._failures) - self.MAX_KEYS * 9 // 10
+        if overflow > 0:
+            oldest = sorted(self._failures, key=lambda k: self._failures[k][-1])[:overflow]
+            for key in oldest:
+                del self._failures[key]
 
     def retry_after(self, *keys: str) -> float:
         """Seconds until a new attempt is allowed; 0 if allowed now."""
@@ -116,11 +142,15 @@ class LoginLimiter:
 
     def failed(self, *keys: str) -> None:
         for key in keys:
-            self._recent(key).append(self._clock())
+            key = key[: self.MAX_KEY_LENGTH]
+            recent = self._recent(key)
+            if not recent and len(self._failures) >= self.MAX_KEYS:
+                self._make_room()
+            self._failures[key] = [*recent, self._clock()]
 
     def succeeded(self, *keys: str) -> None:
         for key in keys:
-            self._failures.pop(key, None)
+            self._failures.pop(key[: self.MAX_KEY_LENGTH], None)
 
 
 # --- repository ---------------------------------------------------------------------------
@@ -225,9 +255,12 @@ class AuthRepo:
                 update(User).where(User.id == user.id).values(password_hash=hash_password(password))
             )
             await session.execute(delete(UserSession).where(UserSession.user_id == user.id))
+            # A reset usually means a suspected compromise: tokens go too.
+            await session.execute(delete(ApiToken).where(ApiToken.user_id == user.id))
 
     async def change_password(self, user_id: int, current: str, new: str) -> None:
-        """Self-service: needs the current password (the caller ends other sessions)."""
+        """Self-service: needs the current password; API tokens are revoked (the caller
+        ends the other sessions)."""
         async with self._sessions() as session:
             user = await session.get(User, user_id)
         if user is None or not verify_password(current, user.password_hash):
@@ -237,6 +270,7 @@ class AuthRepo:
             await session.execute(
                 update(User).where(User.id == user_id).values(password_hash=hash_password(new))
             )
+            await session.execute(delete(ApiToken).where(ApiToken.user_id == user_id))
 
     async def authenticate(self, username: str, password: str) -> CurrentUser | None:
         try:

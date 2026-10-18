@@ -67,4 +67,4 @@ async def test_build_client_defaults() -> None:
     async with build_client(timeout=5) as client:
         assert client.headers["User-Agent"].startswith("MajesticTI/")
         assert client.timeout.read == 5
-        assert client.follow_redirects
+        assert not client.follow_redirects  # keys must not follow a redirect (RDAP opts in)

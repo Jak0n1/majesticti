@@ -21,6 +21,13 @@ logger = logging.getLogger(__name__)
 _LIMITER = HostRateLimiter()
 
 
+def _safe_evidence_url(url: str) -> bool:
+    lowered = url.strip().lower()
+    if lowered.startswith(("https://", "http://")):
+        return True
+    return url.startswith("/") and not url.startswith(("//", "/\\"))
+
+
 class SourceUnavailableError(Exception):
     """The source answered, but not usefully (empty body, maintenance page...)."""
 
@@ -57,6 +64,11 @@ class Connector(ABC):
     # --- Helpers for implementations ---------------------------------------------
 
     def result(self, ioc: Ioc, verdict: SourceVerdict, **fields: Any) -> SourceResult:
+        # evidence_url comes from third-party data: only http(s) links or our own pages
+        # ("/reports/7") reach API clients and exports, never "javascript:" or "data:".
+        url = fields.get("evidence_url")
+        if url is not None and not _safe_evidence_url(str(url)):
+            fields["evidence_url"] = None
         return SourceResult(
             source=self.name,
             ioc=ioc,

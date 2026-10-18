@@ -108,12 +108,17 @@ class _SkipError(Exception):
         self.skipped = SkippedIoc(value=value, type=ioc_type, reason=reason)
 
 
+_ASCII_HOST_RE = re.compile(r"[a-z0-9._-]+")
+
+
 def _to_ascii_host(host: str) -> str | None:
     host = host.rstrip(".").lower()
     if not host or len(host) > 253:
         return None
     try:
         if host.isascii():
+            if not _ASCII_HOST_RE.fullmatch(host):
+                return None  # "a!b$c.com", "a|b.com": not a hostname
             if "xn--" in host:
                 idna.decode(host)  # reject malformed punycode labels
             return host
@@ -157,16 +162,28 @@ def _normalize_domain(raw: str, *, in_url: bool) -> Ioc | None:
 
 
 def _strip_url_tail(url: str) -> str:
-    while url:
-        last = url[-1]
-        if last in _URL_TRAILING or (last == ")" and url.count("(") < url.count(")")):
-            url = url[:-1]
+    """Drop trailing punctuation and unbalanced ")" (a URL in parentheses). One pass: the
+    old version recounted brackets per character — quadratic, a 1 MB ")" tail took minutes
+    and blocked the event loop for everyone."""
+    opened, closed = url.count("("), url.count(")")
+    end = len(url)
+    while end:
+        last = url[end - 1]
+        if last in _URL_TRAILING:
+            end -= 1
+        elif last == ")" and opened < closed:
+            end -= 1
+            closed -= 1
         else:
             break
-    return url
+    return url[:end]
 
 
 def _normalize_url(raw: str) -> Ioc | None:
+    # Browsers (WHATWG) treat "\\" as "/" in http(s)/ftp URLs, Python's urlsplit does not:
+    # for "https://evil.com\\@mail.google.com/x" it would report mail.google.com while the
+    # browser goes to evil.com. Parse the way the browser will.
+    raw = raw.replace("\\", "/")
     try:
         parts = urlsplit(raw)
         port = parts.port

@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator, Sequence
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Response, status
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from sqlalchemy import text
 
@@ -41,6 +41,7 @@ from majesticti.service import CheckEvent
 # Every endpoint needs a logged-in user (session cookie or Bearer token) unless auth is off;
 # only the health check is public (Docker healthcheck, monitoring).
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_user)])
+MAX_ID = 2**63 - 1  # SQLite INTEGER
 public_router = APIRouter(prefix="/api/v1")
 
 
@@ -196,7 +197,10 @@ async def stream_check(
 ) -> AsyncIterator[ServerSentEvent]:
     """SSE: a `result` event per source answer (CheckEvent), then one `done` event.
     Event ids are positions, so a reconnecting EventSource resumes where it stopped."""
-    skip = int(last_event_id) + 1 if last_event_id and last_event_id.isdigit() else 0
+    # ASCII digits only ("²".isdigit() is True too), and short enough for int().
+    event_id = last_event_id or ""
+    valid = event_id.isascii() and event_id.isdigit() and len(event_id) <= 9
+    skip = int(event_id) + 1 if valid else 0
     if isinstance(check, CheckRun):
         index = 0
         async for event in check.follow():
@@ -293,7 +297,7 @@ async def list_reports(
 
 
 @router.get("/reports/{report_id}")
-async def get_report(report_id: int, ctx: Ctx) -> ReportDetail:
+async def get_report(report_id: Annotated[int, Path(ge=1, le=MAX_ID)], ctx: Ctx) -> ReportDetail:
     report = await ctx.reports.get(report_id)
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Отчёт не найден")
@@ -306,7 +310,9 @@ def can_delete(report: ReportSummary, user: CurrentUser | None) -> bool:
 
 
 @router.delete("/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_report(report_id: int, ctx: Ctx, user: User) -> Response:
+async def delete_report(
+    report_id: Annotated[int, Path(ge=1, le=MAX_ID)], ctx: Ctx, user: User
+) -> Response:
     report = await ctx.reports.get(report_id)
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Отчёт не найден")

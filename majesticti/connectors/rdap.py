@@ -94,7 +94,7 @@ class RdapConnector(ApiConnector):
         cached = self._bootstrap.get(kind)
         if cached and utcnow() - cached[0] < BOOTSTRAP_TTL:
             return cached[1]
-        response = await self._request(client, "GET", BOOTSTRAP[kind])
+        response = await self._request(client, "GET", BOOTSTRAP[kind], follow_redirects=True)
         services: list[Any] = response.json().get("services", [])
         self._bootstrap[kind] = (utcnow(), services)
         return services
@@ -127,8 +127,13 @@ class RdapConnector(ApiConnector):
 
     async def _rdap_get(self, client: httpx.AsyncClient, url: str) -> Payload | None:
         try:
+            # Registries redirect between each other; RDAP sends no key.
             response = await self._request(
-                client, "GET", url, headers={"Accept": "application/rdap+json"}
+                client,
+                "GET",
+                url,
+                headers={"Accept": "application/rdap+json"},
+                follow_redirects=True,
             )
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 404:

@@ -18,7 +18,10 @@ def build_client(*, timeout: float, proxy: str | None = None) -> httpx.AsyncClie
     return httpx.AsyncClient(
         timeout=httpx.Timeout(timeout),
         proxy=proxy,
-        follow_redirects=True,  # some APIs (RDAP) redirect between registries
+        # No redirects by default: httpx strips only `Authorization` on a cross-origin
+        # redirect, so a redirecting source would forward Auth-Key / X-OTX-API-KEY /
+        # x-api-key to another host. Keyless sources (RDAP, crt.sh) opt in per request.
+        follow_redirects=False,
         max_redirects=3,
         headers={"User-Agent": f"MajesticTI/{__version__}"},
     )

@@ -6,6 +6,15 @@
 #              (put the files into deploy/certs/).
 {
 	admin off
+	servers {
+		# Slow-connection DoS: drop clients that dribble headers or bodies. No write
+		# timeout — result streams (SSE) stay open while a check runs.
+		timeouts {
+			read_header 10s
+			read_body 60s
+			idle 2m
+		}
+	}
 }
 
 {$MTI_DOMAIN} {

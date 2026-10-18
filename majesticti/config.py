@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     # Users (TZ F-AD-3). Accounts are managed with `mti user …`. Turning auth off is meant
     # for a single analyst on localhost only.
     auth_enabled: bool = True
+    # Swagger UI at /docs loads its scripts from a CDN without a CSP: off unless needed.
+    api_docs: bool = False
     session_hours: int = Field(default=12, ge=1, le=24 * 30)  # idle timeout
     database_url: str = "sqlite+aiosqlite:///./data/majesticti.db"
     log_level: str = "INFO"

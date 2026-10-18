@@ -17,7 +17,15 @@ from majesticti.db.repo import HistoryRepo, Sessions, SqlCache, SqlQuota
 from majesticti.reports import ReportRepo
 from majesticti.service import CheckService
 
+# Over https the cookie has the __Host- prefix: browsers then force Secure, Path=/ and no
+# Domain, so a page on a sibling subdomain (*.corp.local) cannot plant its own session.
+# Plain http (a single analyst on localhost) keeps the unprefixed name.
 SESSION_COOKIE = "mti_session"
+SECURE_SESSION_COOKIE = "__Host-mti_session"
+
+
+def session_cookie(https: bool) -> str:
+    return SECURE_SESSION_COOKIE if https else SESSION_COOKIE
 
 
 @dataclass(frozen=True)
@@ -47,12 +55,14 @@ class LoginRequiredError(Exception):
     """A page needs a logged-in user; the app answers with a redirect to /login."""
 
 
-async def user_from_headers(ctx: AppContext, authorization: str, cookie: str) -> CurrentUser | None:
+async def user_from_headers(
+    ctx: AppContext, authorization: str, cookie: str, *, https: bool
+) -> CurrentUser | None:
     """The user behind a `Bearer` API token or a session cookie, or None. Shared by the
     route dependencies and the security middleware (which checks before reading a body)."""
     if authorization[:7].lower() == "bearer ":
         return await ctx.auth.token_user(authorization[7:].strip())
-    token = cookie_parser(cookie).get(SESSION_COOKIE)
+    token = cookie_parser(cookie).get(session_cookie(https))
     return await ctx.auth.session_user(token) if token else None
 
 
@@ -61,7 +71,10 @@ async def current_user(request: Request, ctx: Ctx) -> CurrentUser | None:
     if not ctx.settings.auth_enabled:
         return None
     return await user_from_headers(
-        ctx, request.headers.get("authorization", ""), request.headers.get("cookie", "")
+        ctx,
+        request.headers.get("authorization", ""),
+        request.headers.get("cookie", ""),
+        https=request.url.scheme == "https",
     )
 
 
@@ -71,7 +84,12 @@ async def may_send_body(scope: Scope) -> bool:
     if not ctx.settings.auth_enabled:
         return True
     headers = Headers(scope=scope)
-    user = await user_from_headers(ctx, headers.get("authorization", ""), headers.get("cookie", ""))
+    user = await user_from_headers(
+        ctx,
+        headers.get("authorization", ""),
+        headers.get("cookie", ""),
+        https=scope.get("scheme") == "https",
+    )
     return user is not None
 
 
@@ -97,5 +115,16 @@ async def page_user(
     return user
 
 
+async def session_user(
+    request: Request, ctx: Ctx, user: Annotated[CurrentUser | None, Depends(page_user)]
+) -> CurrentUser | None:
+    """Profile pages (password, API tokens): browser session only. A leaked API token must
+    not be able to mint more tokens or guess the password."""
+    if request.headers.get("authorization"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Профиль доступен только из браузера")
+    return user
+
+
 User = Annotated[CurrentUser | None, Depends(require_user)]
 PageUser = Annotated[CurrentUser | None, Depends(page_user)]
+SessionUser = Annotated[CurrentUser | None, Depends(session_user)]

@@ -33,7 +33,12 @@ class CrtShConnector(ApiConnector):
 
     async def fetch(self, ioc: Ioc, client: httpx.AsyncClient) -> Any:
         response = await self._request(
-            client, "GET", URL, params={"q": ioc.value, "output": "json"}, timeout=self.timeout
+            client,
+            "GET",
+            URL,
+            params={"q": ioc.value, "output": "json"},
+            timeout=self.timeout,
+            follow_redirects=True,  # no key to leak
         )
         if not response.content.strip():
             raise SourceUnavailableError("crt.sh вернул пустой ответ")

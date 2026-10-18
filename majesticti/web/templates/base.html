@@ -20,7 +20,7 @@
       <a href="/" {% if active == 'check' %}aria-current="page"{% endif %}>Проверка</a>
       <a href="/reports" {% if active == 'reports' %}aria-current="page"{% endif %}>Отчёты</a>
       <a href="/settings" {% if active == 'settings' %}aria-current="page"{% endif %}>Источники</a>
-      <a class="nav-extra" href="/docs">API</a>
+      {% if api_docs %}<a class="nav-extra" href="/docs">API</a>{% endif %}
       {% endif %}
       {% if user %}
       <a href="/profile" class="user-link" {% if active == 'profile' %}aria-current="page"{% endif %} title="Профиль">{{ user.username }}</a>
