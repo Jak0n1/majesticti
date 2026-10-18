@@ -22,7 +22,7 @@ async def test_pages_render_with_security_headers(tmp_path: Path) -> None:
             assert "default-src 'self'" in csp and "script-src 'self'" in csp
             assert "http" not in csp  # no external origins (F-UI-9)
             assert page.headers["x-frame-options"] == "DENY"
-            assert page.headers["referrer-policy"] == "no-referrer"
+            assert page.headers["referrer-policy"] == "same-origin"
         for asset in ("app.js", "theme.js", "app.css", "favicon.svg"):
             assert (await api.get(f"/static/{asset}")).status_code == 200
         api_response = await api.get("/api/v1/health")

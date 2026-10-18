@@ -1,0 +1,369 @@
+"""Team accounts (TZ F-AD-3, F-API-4): passwords, browser sessions, personal API tokens.
+
+- Passwords: scrypt from the standard library, per-user salt, constant-time comparison.
+- Sessions and API tokens are random secrets; the database keeps only their SHA-256, so a
+  leaked database does not let anyone log in.
+- Users are never deleted, only disabled (the history keeps its authors); disabling a user
+  ends their sessions at once.
+"""
+
+import base64
+import hashlib
+import hmac
+import secrets
+import time
+from collections.abc import Callable
+from datetime import datetime, timedelta
+
+from pydantic import BaseModel
+from sqlalchemy import delete, select, update
+
+from majesticti.core.cache import utcnow
+from majesticti.db.models import ApiToken, User, UserSession
+from majesticti.db.repo import Sessions
+
+MIN_PASSWORD_LENGTH = 10
+TOKEN_PREFIX = "mti_"  # noqa: S105 — a visible prefix of API tokens, not a secret
+_SCRYPT = {"n": 2**14, "r": 8, "p": 1}
+
+
+class AuthError(Exception):
+    """A user-facing problem: the message is shown as is."""
+
+
+# --- secrets ----------------------------------------------------------------------------
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, dklen=32, **_SCRYPT)
+    params = f"{_SCRYPT['n']}${_SCRYPT['r']}${_SCRYPT['p']}"
+    encoded = f"{base64.b64encode(salt).decode()}${base64.b64encode(digest).decode()}"
+    return f"scrypt${params}${encoded}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        scheme, n, r, p, salt, digest = stored.split("$")
+        if scheme != "scrypt":
+            return False
+        expected = base64.b64decode(digest)
+        actual = hashlib.scrypt(
+            password.encode(),
+            salt=base64.b64decode(salt),
+            n=int(n),
+            r=int(r),
+            p=int(p),
+            dklen=len(expected),
+        )
+    except ValueError:
+        return False
+    return hmac.compare_digest(actual, expected)
+
+
+# Verified when the username does not exist, so the response time does not reveal it.
+_DUMMY_HASH = hash_password(secrets.token_hex(8))
+
+
+def check_password_policy(password: str) -> None:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise AuthError(f"Пароль должен быть не короче {MIN_PASSWORD_LENGTH} символов")
+
+
+def new_secret(prefix: str = "") -> str:
+    return prefix + secrets.token_urlsafe(32)
+
+
+def digest(secret: str) -> str:
+    return hashlib.sha256(secret.encode()).hexdigest()
+
+
+# --- brute-force protection -----------------------------------------------------------
+
+
+class LoginLimiter:
+    """At most `max_failures` failed logins per key within `window` seconds.
+
+    Keys are the username and the client address, so neither guessing one account from
+    many addresses nor many accounts from one address works. In memory: one process.
+    """
+
+    def __init__(
+        self,
+        max_failures: int = 5,
+        window: float = 15 * 60,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._max = max_failures
+        self._window = window
+        self._clock = clock
+        self._failures: dict[str, list[float]] = {}
+
+    def _recent(self, key: str) -> list[float]:
+        cutoff = self._clock() - self._window
+        recent = [t for t in self._failures.get(key, []) if t > cutoff]
+        self._failures[key] = recent
+        return recent
+
+    def retry_after(self, *keys: str) -> float:
+        """Seconds until a new attempt is allowed; 0 if allowed now."""
+        waits = [
+            recent[0] + self._window - self._clock()
+            for key in keys
+            if len(recent := self._recent(key)) >= self._max
+        ]
+        return max(waits, default=0.0)
+
+    def failed(self, *keys: str) -> None:
+        for key in keys:
+            self._recent(key).append(self._clock())
+
+    def succeeded(self, *keys: str) -> None:
+        for key in keys:
+            self._failures.pop(key, None)
+
+
+# --- repository ---------------------------------------------------------------------------
+
+
+class CurrentUser(BaseModel):
+    id: int
+    username: str
+    is_admin: bool
+
+
+class UserInfo(CurrentUser):
+    is_active: bool
+    created_at: datetime
+    last_login_at: datetime | None
+
+
+class TokenInfo(BaseModel):
+    id: int
+    name: str
+    created_at: datetime
+    last_used_at: datetime | None
+
+
+def _normalize(username: str) -> str:
+    name = username.strip().lower()
+    if not name or len(name) > 64 or not all(c.isalnum() or c in "._-" for c in name):
+        raise AuthError("Имя пользователя: латиница, цифры и . _ -, до 64 символов")
+    return name
+
+
+class AuthRepo:
+    def __init__(
+        self,
+        sessions: Sessions,
+        *,
+        session_ttl: timedelta = timedelta(hours=12),
+        clock: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._sessions = sessions
+        self._ttl = session_ttl
+        self._clock = clock
+
+    # users
+
+    async def create_user(self, username: str, password: str, *, is_admin: bool = False) -> int:
+        name = _normalize(username)
+        check_password_policy(password)
+        async with self._sessions.begin() as session:
+            if await session.scalar(select(User.id).where(User.username == name)) is not None:
+                raise AuthError(f"Пользователь {name} уже существует")
+            user = User(
+                username=name,
+                password_hash=hash_password(password),
+                is_admin=is_admin,
+                is_active=True,
+                created_at=self._clock(),
+            )
+            session.add(user)
+            await session.flush()
+            return user.id
+
+    async def list_users(self) -> list[UserInfo]:
+        async with self._sessions() as session:
+            users = await session.scalars(select(User).order_by(User.username))
+            return [
+                UserInfo(
+                    id=u.id,
+                    username=u.username,
+                    is_admin=u.is_admin,
+                    is_active=u.is_active,
+                    created_at=u.created_at,
+                    last_login_at=u.last_login_at,
+                )
+                for u in users
+            ]
+
+    async def count_users(self) -> int:
+        return len(await self.list_users())
+
+    async def _user(self, username: str) -> User:
+        async with self._sessions() as session:
+            user = await session.scalar(select(User).where(User.username == _normalize(username)))
+        if user is None:
+            raise AuthError(f"Пользователь {username} не найден")
+        return user
+
+    async def set_active(self, username: str, active: bool) -> None:
+        user = await self._user(username)
+        async with self._sessions.begin() as session:
+            await session.execute(update(User).where(User.id == user.id).values(is_active=active))
+            if not active:
+                await session.execute(delete(UserSession).where(UserSession.user_id == user.id))
+                await session.execute(delete(ApiToken).where(ApiToken.user_id == user.id))
+
+    async def set_password(self, username: str, password: str) -> None:
+        """Admin reset: also ends every session of the user."""
+        check_password_policy(password)
+        user = await self._user(username)
+        async with self._sessions.begin() as session:
+            await session.execute(
+                update(User).where(User.id == user.id).values(password_hash=hash_password(password))
+            )
+            await session.execute(delete(UserSession).where(UserSession.user_id == user.id))
+
+    async def change_password(self, user_id: int, current: str, new: str) -> None:
+        """Self-service: needs the current password (the caller ends other sessions)."""
+        async with self._sessions() as session:
+            user = await session.get(User, user_id)
+        if user is None or not verify_password(current, user.password_hash):
+            raise AuthError("Текущий пароль неверен")
+        check_password_policy(new)
+        async with self._sessions.begin() as session:
+            await session.execute(
+                update(User).where(User.id == user_id).values(password_hash=hash_password(new))
+            )
+
+    async def authenticate(self, username: str, password: str) -> CurrentUser | None:
+        try:
+            name = _normalize(username)
+        except AuthError:
+            name = ""
+        async with self._sessions() as session:
+            user = await session.scalar(select(User).where(User.username == name))
+        if user is None:
+            verify_password(password, _DUMMY_HASH)
+            return None
+        if not verify_password(password, user.password_hash) or not user.is_active:
+            return None
+        async with self._sessions.begin() as session:
+            await session.execute(
+                update(User).where(User.id == user.id).values(last_login_at=self._clock())
+            )
+        return CurrentUser(id=user.id, username=user.username, is_admin=user.is_admin)
+
+    # sessions
+
+    async def start_session(self, user_id: int) -> str:
+        token = new_secret()
+        now = self._clock()
+        async with self._sessions.begin() as session:
+            # Opportunistic cleanup keeps the table small without a scheduler.
+            await session.execute(delete(UserSession).where(UserSession.expires_at <= now))
+            session.add(
+                UserSession(
+                    token_hash=digest(token),
+                    user_id=user_id,
+                    created_at=now,
+                    expires_at=now + self._ttl,
+                )
+            )
+        return token
+
+    async def session_user(self, token: str) -> CurrentUser | None:
+        """User of a valid session; sliding expiry, refreshed at most every few minutes."""
+        now = self._clock()
+        async with self._sessions() as session:
+            row = (
+                await session.execute(
+                    select(UserSession, User)
+                    .join(User, User.id == UserSession.user_id)
+                    .where(UserSession.token_hash == digest(token))
+                )
+            ).first()
+        if row is None:
+            return None
+        user_session, user = row
+        if user_session.expires_at <= now or not user.is_active:
+            return None
+        if user_session.expires_at - now < self._ttl - timedelta(minutes=5):
+            async with self._sessions.begin() as session:
+                await session.execute(
+                    update(UserSession)
+                    .where(UserSession.token_hash == user_session.token_hash)
+                    .values(expires_at=now + self._ttl)
+                )
+        return CurrentUser(id=user.id, username=user.username, is_admin=user.is_admin)
+
+    async def end_session(self, token: str) -> None:
+        async with self._sessions.begin() as session:
+            await session.execute(
+                delete(UserSession).where(UserSession.token_hash == digest(token))
+            )
+
+    async def end_other_sessions(self, user_id: int, keep: str | None) -> None:
+        async with self._sessions.begin() as session:
+            query = delete(UserSession).where(UserSession.user_id == user_id)
+            if keep is not None:
+                query = query.where(UserSession.token_hash != digest(keep))
+            await session.execute(query)
+
+    # API tokens
+
+    async def create_token(self, user_id: int, name: str) -> str:
+        name = name.strip()[:100] or "токен"
+        token = new_secret(TOKEN_PREFIX)
+        async with self._sessions.begin() as session:
+            session.add(
+                ApiToken(
+                    user_id=user_id,
+                    name=name,
+                    token_hash=digest(token),
+                    created_at=self._clock(),
+                )
+            )
+        return token
+
+    async def list_tokens(self, user_id: int) -> list[TokenInfo]:
+        async with self._sessions() as session:
+            tokens = await session.scalars(
+                select(ApiToken).where(ApiToken.user_id == user_id).order_by(ApiToken.created_at)
+            )
+            return [
+                TokenInfo(
+                    id=t.id, name=t.name, created_at=t.created_at, last_used_at=t.last_used_at
+                )
+                for t in tokens
+            ]
+
+    async def revoke_token(self, user_id: int, token_id: int) -> None:
+        async with self._sessions.begin() as session:
+            await session.execute(
+                delete(ApiToken).where(ApiToken.id == token_id, ApiToken.user_id == user_id)
+            )
+
+    async def token_user(self, token: str) -> CurrentUser | None:
+        if not token.startswith(TOKEN_PREFIX):
+            return None
+        async with self._sessions() as session:
+            row = (
+                await session.execute(
+                    select(ApiToken, User)
+                    .join(User, User.id == ApiToken.user_id)
+                    .where(ApiToken.token_hash == digest(token))
+                )
+            ).first()
+        if row is None or not row[1].is_active:
+            return None
+        api_token, user = row
+        now = self._clock()
+        if api_token.last_used_at is None or now - api_token.last_used_at > timedelta(minutes=5):
+            async with self._sessions.begin() as session:
+                await session.execute(
+                    update(ApiToken).where(ApiToken.id == api_token.id).values(last_used_at=now)
+                )
+        return CurrentUser(id=user.id, username=user.username, is_admin=user.is_admin)

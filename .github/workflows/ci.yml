@@ -54,12 +54,19 @@ jobs:
       - name: Smoke test
         run: |
           curl -fsS http://127.0.0.1:8000/api/v1/health
-          curl -fsS -X POST http://127.0.0.1:8000/api/v1/extract \
+          curl -fsS http://127.0.0.1:8000/login | grep -q 'Пользователей пока нет'
+          curl -fsS http://127.0.0.1:8000/static/app.js > /dev/null
+          # API needs a login: create the first user like an admin would, then log in
+          pass=$(docker compose exec -T majesticti mti user add admin --admin --generate \
+            | sed -n 's/^Сгенерированный пароль: //p')
+          curl -fsS -o /dev/null -c jar.txt http://127.0.0.1:8000/login \
+            --data-urlencode "username=admin" --data-urlencode "password=$pass" --data "next=/"
+          curl -fsS -b jar.txt -X POST http://127.0.0.1:8000/api/v1/extract \
             -H 'content-type: application/json' \
             -d '{"input": "C2 hxxp://evil[.]ru/gate и 8.8.8.8"}' | tee extract.json
           grep -q '"http://evil.ru/gate"' extract.json
-          curl -fsS http://127.0.0.1:8000/ | grep -q 'MajesticTI'
-          curl -fsS http://127.0.0.1:8000/static/app.js > /dev/null
+          curl -fsS -b jar.txt http://127.0.0.1:8000/ | grep -q 'MajesticTI'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/v1/sources)" = "401"
           test "$(docker compose exec -T majesticti id -u)" = "10001"
 
       - name: Restart keeps the database
@@ -67,7 +74,34 @@ jobs:
           docker compose restart majesticti
           docker compose up -d --wait --wait-timeout 120
           docker compose exec -T majesticti ls -l /app/data
+          docker compose exec -T majesticti mti user list | grep -q '^admin'  # users survived
+
+      - name: Team server behind Caddy (HTTPS, accounts)
+        env:
+          MTI_DOMAIN: ti.test
+          COMPOSE_FILE: docker-compose.yml:docker-compose.server.yml
+        run: |
+          docker compose up -d --wait --wait-timeout 300
+          pass=$(docker compose exec -T majesticti mti user add ci --generate \
+            | sed -n 's/^Сгенерированный пароль: //p')
+          test -n "$pass"
+          C="curl -sk --resolve ti.test:443:127.0.0.1"
+          # not logged in → login page
+          test "$($C -o /dev/null -w '%{http_code} %{redirect_url}' https://ti.test/)" \
+            = "303 https://ti.test/login?next=/"
+          # the app port is no longer published: only Caddy is reachable
+          ! curl -s -m 3 http://127.0.0.1:8000/api/v1/health
+          # http → https
+          test "$(curl -s -o /dev/null -w '%{http_code}' --resolve ti.test:80:127.0.0.1 http://ti.test/)" = "308"
+          # login; a Secure cookie proves the app sees https through the proxy
+          $C -D headers.txt -o /dev/null -c jar.txt https://ti.test/login \
+            --data-urlencode "username=ci" --data-urlencode "password=$pass" --data "next=/"
+          grep -i '^set-cookie: mti_session=.*secure' headers.txt
+          $C -b jar.txt https://ti.test/api/v1/sources | grep -q '"name"'
+          test "$($C -o /dev/null -w '%{http_code}' https://ti.test/api/v1/sources)" = "401"
 
       - name: Logs
         if: failure()
-        run: docker compose logs
+        env:
+          MTI_DOMAIN: ti.test
+        run: docker compose -f docker-compose.yml -f docker-compose.server.yml logs

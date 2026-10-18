@@ -3,9 +3,26 @@
 Интерфейс портала работает через этот же API, так что всё, что можно сделать в браузере, можно сделать
 скриптом. Интерактивная документация (OpenAPI) — `http://127.0.0.1:8000/docs`, схема — `/openapi.json`.
 
-Аутентификации пока нет: сервер по умолчанию слушает только `127.0.0.1`. Запросы, меняющие состояние,
-с чужого `Origin` отклоняются (защита от CSRF), а запросы с `Host`, не указанным в `MTI_ALLOWED_HOSTS`, —
-с кодом 400. Скрипты и `curl` заголовок `Origin` не отправляют и работают без ограничений.
+## Авторизация
+
+Все эндпоинты, кроме `/api/v1/health`, требуют входа (если не задано `MTI_AUTH_ENABLED=false`):
+
+- браузер — cookie сессии после входа на странице `/login`;
+- скрипты — личный API-токен: «Профиль» → «Создать токен», затем заголовок
+  `Authorization: Bearer mti_…`. Токен действует от имени владельца, пока его не отзовут или не
+  отключат учётку.
+
+Без входа API отвечает `401`. Запросы, меняющие состояние, с чужого `Origin` отклоняются (защита от CSRF),
+запросы с `Host`, не указанным в `MTI_ALLOWED_HOSTS`, — с кодом 400. Скрипты и `curl` заголовок `Origin`
+не отправляют.
+
+Сохранённые проверки видит вся команда; приватную проверку — только её автор (для остальных — `404`).
+В ответах есть поле `username` — кто запускал проверку.
+
+```bash
+export MTI_TOKEN=mti_…        # из «Профиля»
+curl -s -H "Authorization: Bearer $MTI_TOKEN" https://ti.corp.local/api/v1/sources
+```
 
 ## Эндпоинты
 
@@ -93,9 +110,10 @@ data: {"check_id": "…", "status": "done"}
 ## Пример: проверить список из файла
 
 ```bash
+A=(-H "Authorization: Bearer $MTI_TOKEN")
 id=$(jq -Rs '{input: ., case_tag: "INC-7"}' iocs.txt \
-  | curl -s -X POST http://127.0.0.1:8000/api/v1/check -H 'content-type: application/json' -d @- \
+  | curl -s "${A[@]}" -X POST https://ti.corp.local/api/v1/check -H 'content-type: application/json' -d @- \
   | jq -r .check_id)
-curl -sN "http://127.0.0.1:8000/api/v1/check/$id/stream" | grep -q '^event: done'
-curl -s "http://127.0.0.1:8000/api/v1/check/$id/export?format=csv" -o "INC-7.csv"
+curl -sN "${A[@]}" "https://ti.corp.local/api/v1/check/$id/stream" | grep -q '^event: done'
+curl -s "${A[@]}" "https://ti.corp.local/api/v1/check/$id/export?format=csv" -o "INC-7.csv"
 ```

@@ -61,6 +61,7 @@ class CheckState(BaseModel):
     case_tag: str | None
     private: bool
     status: CheckStatus
+    username: str | None = Field(default=None, description="who started the check")
     expected: int
     received: int
     iocs: list[IocState]

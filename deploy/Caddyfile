@@ -1,0 +1,17 @@
+# HTTPS in front of MajesticTI (docker-compose.server.yml).
+#
+# MTI_DOMAIN — the name colleagues open, e.g. ti.corp.local (set in .env).
+# MTI_TLS    — "internal" (Caddy's own CA; browsers warn until its root is trusted) or
+#              "/certs/cert.pem /certs/key.pem" for a certificate from your corporate CA
+#              (put the files into deploy/certs/).
+{
+	admin off
+}
+
+{$MTI_DOMAIN} {
+	tls {$MTI_TLS}
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000"
+	# Sends X-Forwarded-For/Proto; Server-Sent Events are flushed as they come.
+	reverse_proxy majesticti:8000
+}

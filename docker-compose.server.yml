@@ -1,0 +1,44 @@
+# Team server: MajesticTI behind Caddy with HTTPS. Used on top of docker-compose.yml:
+#
+#   1. In .env:  MTI_DOMAIN=ti.corp.local
+#                MTI_TLS=/certs/cert.pem /certs/key.pem   # or leave unset → Caddy's internal CA
+#   2. docker compose -f docker-compose.yml -f docker-compose.server.yml up -d
+#   3. docker compose exec majesticti mti user add <name> --admin
+#   4. Open https://ti.corp.local
+#
+# Shorter: export COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml and use
+# plain `docker compose …`.
+
+services:
+  majesticti:
+    # The app is reachable only through Caddy (requires Docker Compose 2.24+).
+    ports: !reset []
+    environment:
+      MTI_ALLOWED_HOSTS: ${MTI_DOMAIN:?set MTI_DOMAIN in .env}
+      # Only Caddy can reach the app in this network: trust its X-Forwarded-* headers
+      # (real client IP for login limits, https for Secure cookies).
+      MTI_TRUSTED_PROXIES: "*"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      majesticti:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MTI_DOMAIN: ${MTI_DOMAIN:?set MTI_DOMAIN in .env}
+      MTI_TLS: ${MTI_TLS:-internal}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/certs:/certs:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  caddy-data:
+  caddy-config:

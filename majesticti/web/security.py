@@ -17,6 +17,7 @@ from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 CSP = "; ".join(
     [
@@ -34,8 +35,9 @@ CSP = "; ".join(
 HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
-    # Source pages opened from the UI must not learn the check URL.
-    "Referrer-Policy": "no-referrer",
+    # Source pages opened from the UI must not learn the check URL. Not "no-referrer":
+    # with it browsers send `Origin: null` on form posts, and the CSRF check refuses them.
+    "Referrer-Policy": "same-origin",
     "Cross-Origin-Opener-Policy": "same-origin",
 }
 # FastAPI's Swagger UI / ReDoc load their assets from a CDN; they get no CSP.
@@ -51,7 +53,9 @@ class SecurityMiddleware:
     def __init__(self, app: ASGIApp, *, allowed_hosts: frozenset[str]) -> None:
         self.app = app
         self.any_host = "*" in allowed_hosts
-        self.allowed_hosts = frozenset(h.lower() for h in allowed_hosts)
+        # Loopback names are always fine: the container healthcheck uses them, and DNS
+        # rebinding needs the attacker's own domain in the Host header, not "localhost".
+        self.allowed_hosts = frozenset(h.lower() for h in allowed_hosts) | LOOPBACK_HOSTS
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":

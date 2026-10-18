@@ -6,15 +6,18 @@ Docs: /docs (OpenAPI, TZ F-API-2)
 
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from datetime import timedelta
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from majesticti import __version__
-from majesticti.api.deps import AppContext
-from majesticti.api.routes import router
+from majesticti.api.deps import AppContext, LoginRequiredError
+from majesticti.api.routes import public_router, router
 from majesticti.api.runs import RunRegistry
+from majesticti.auth import AuthRepo, LoginLimiter
 from majesticti.config import Settings
 from majesticti.connectors import build_connectors
 from majesticti.connectors.base import Connector
@@ -72,6 +75,8 @@ def create_app(
                     cache=cache,
                     quota=quota,
                     sessions=sessions,
+                    auth=AuthRepo(sessions, session_ttl=timedelta(hours=settings.session_hours)),
+                    limiter=LoginLimiter(),
                 )
                 try:
                     yield
@@ -86,6 +91,7 @@ def create_app(
         description="Портал «одного окна» для проверки индикаторов компрометации",
         lifespan=lifespan,
     )
+    app.include_router(public_router)
     app.include_router(router)
     app.include_router(web_router)
     app.mount("/static", StaticFiles(packages=[("majesticti.web", "static")]), name="static")
@@ -94,5 +100,10 @@ def create_app(
     @app.exception_handler(InputTooLargeError)
     async def _too_large(_: Request, exc: InputTooLargeError) -> JSONResponse:
         return JSONResponse({"detail": str(exc)}, status_code=status.HTTP_413_CONTENT_TOO_LARGE)
+
+    @app.exception_handler(LoginRequiredError)
+    async def _login(request: Request, _: LoginRequiredError) -> RedirectResponse:
+        target = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(f"/login?next={quote(target)}", status_code=303)
 
     return app

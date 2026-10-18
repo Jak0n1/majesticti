@@ -22,6 +22,14 @@ class Settings(BaseSettings):
     # Host headers the server answers to (DNS-rebinding protection). Add your domain when
     # publishing behind a reverse proxy; "*" disables the check.
     allowed_hosts: Annotated[frozenset[str], NoDecode] = frozenset({"127.0.0.1", "localhost"})
+    # Reverse proxies whose X-Forwarded-* headers are trusted (client IP, https). In the
+    # server compose file only Caddy can reach the app, so it is set to "*" there.
+    trusted_proxies: str = "127.0.0.1"
+
+    # Users (TZ F-AD-3). Accounts are managed with `mti user …`. Turning auth off is meant
+    # for a single analyst on localhost only.
+    auth_enabled: bool = True
+    session_hours: int = Field(default=12, ge=1, le=24 * 30)  # idle timeout
     database_url: str = "sqlite+aiosqlite:///./data/majesticti.db"
     log_level: str = "INFO"
 

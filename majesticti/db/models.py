@@ -48,6 +48,44 @@ class Base(DeclarativeBase):
     }
 
 
+class User(Base):
+    """A team member (TZ F-AD-3). Never deleted, only disabled: history keeps the author."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(255))
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime]
+    last_login_at: Mapped[datetime | None]
+
+
+class UserSession(Base):
+    """Browser session. Only a SHA-256 of the cookie value is stored."""
+
+    __tablename__ = "sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime]
+    expires_at: Mapped[datetime] = mapped_column(index=True)
+
+
+class ApiToken(Base):
+    """Personal token for scripts (Authorization: Bearer …). Only a SHA-256 is stored."""
+
+    __tablename__ = "api_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime]
+    last_used_at: Mapped[datetime | None]
+
+
 class Check(Base):
     __tablename__ = "checks"
 
@@ -56,6 +94,11 @@ class Check(Base):
     case_tag: Mapped[str | None] = mapped_column(String(100), index=True)
     input_hash: Mapped[str] = mapped_column(String(64))
     ioc_count: Mapped[int] = mapped_column(Integer)
+    # Who ran it; NULL for checks made before accounts existed or with auth disabled.
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    user: Mapped[User | None] = relationship(lazy="joined")
 
     iocs: Mapped[list["CheckIoc"]] = relationship(
         back_populates="check", cascade="all, delete-orphan", order_by="CheckIoc.position"

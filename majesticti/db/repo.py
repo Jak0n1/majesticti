@@ -18,6 +18,7 @@ from majesticti.db.models import (
     IocRow,
     QuotaUsage,
     SourceResultRow,
+    User,
 )
 
 Sessions = async_sessionmaker[AsyncSession]
@@ -102,6 +103,7 @@ class CheckRecord(BaseModel):
     id: str
     created_at: datetime
     case_tag: str | None
+    username: str | None = None
     iocs: list[CheckIocRecord]
     results: list[SourceResult]
 
@@ -112,6 +114,7 @@ class CheckSummary(BaseModel):
     case_tag: str | None
     ioc_count: int
     malicious: int = 0  # IOCs with the aggregate verdict "malicious"
+    username: str | None = None
 
 
 class Sighting(BaseModel):
@@ -121,6 +124,7 @@ class Sighting(BaseModel):
     created_at: datetime
     case_tag: str | None
     aggregate: AggregateVerdict | None
+    username: str | None = None
 
 
 class HistoryRepo:
@@ -145,6 +149,7 @@ class HistoryRepo:
         case_tag: str | None,
         input_hash: str,
         iocs: Sequence[Ioc],
+        user_id: int | None = None,
     ) -> None:
         async with self._sessions.begin() as session:
             session.add(
@@ -154,6 +159,7 @@ class HistoryRepo:
                     case_tag=case_tag,
                     input_hash=input_hash,
                     ioc_count=len(iocs),
+                    user_id=user_id,
                 )
             )
             for position, ioc in enumerate(iocs):
@@ -204,6 +210,7 @@ class HistoryRepo:
                 id=check.id,
                 created_at=check.created_at,
                 case_tag=check.case_tag,
+                username=check.user.username if check.user else None,
                 iocs=[
                     CheckIocRecord(
                         ioc=Ioc(value=link.ioc.value, type=IocType(link.ioc.type)),
@@ -223,9 +230,16 @@ class HistoryRepo:
         self, ioc: Ioc, *, exclude_check: str | None = None, limit: int = 20
     ) -> list[Sighting]:
         query = (
-            select(Check.id, Check.created_at, Check.case_tag, CheckIoc.aggregate_verdict)
+            select(
+                Check.id,
+                Check.created_at,
+                Check.case_tag,
+                CheckIoc.aggregate_verdict,
+                User.username,
+            )
             .join(CheckIoc, CheckIoc.check_id == Check.id)
             .join(IocRow, IocRow.id == CheckIoc.ioc_id)
+            .outerjoin(User, User.id == Check.user_id)
             .where(IocRow.type == ioc.type.value, IocRow.value == ioc.value)
             .order_by(Check.created_at.desc())
             .limit(limit)
@@ -240,6 +254,7 @@ class HistoryRepo:
                 created_at=r[1],
                 case_tag=r[2],
                 aggregate=AggregateVerdict(r[3]) if r[3] else None,
+                username=r[4],
             )
             for r in rows
         ]
@@ -263,6 +278,7 @@ class HistoryRepo:
                 case_tag=c.case_tag,
                 ioc_count=c.ioc_count,
                 malicious=count,
+                username=c.user.username if c.user else None,
             )
             for c, count in rows
         ]

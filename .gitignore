@@ -2,6 +2,9 @@
 .env
 .env.*
 !.env.example
+# TLS certificates and private keys for the server deployment
+/deploy/certs/*
+!/deploy/certs/README.md
 
 # Python
 __pycache__/

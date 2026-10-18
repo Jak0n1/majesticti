@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% set active = 'profile' %}
+{% block title %}Профиль · MajesticTI{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>{{ user.username }}</h1>
+  <p class="muted">{{ 'Администратор' if user.is_admin else 'Аналитик' }}. Учётками управляет администратор на сервере: <code>mti user …</code></p>
+  {% if message %}<p class="notice ok" role="status">{{ message }}</p>{% endif %}
+  {% if error %}<p class="notice error" role="alert">{{ error }}</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>API-токены</h2>
+  <p class="muted">Для скриптов и интеграций: заголовок <code>Authorization: Bearer &lt;токен&gt;</code>.
+    Токен действует от вашего имени, пока вы его не отзовёте.</p>
+  {% if new_token %}
+  <p class="notice ok">Новый токен — скопируйте его сейчас, второй раз он не будет показан:</p>
+  <p class="token-box">{{ new_token }}</p>
+  {% endif %}
+  {% if tokens %}
+  <div class="table-wrap">
+    <table class="table">
+      <thead><tr><th>Название</th><th>Создан</th><th>Последнее использование</th><th></th></tr></thead>
+      <tbody>
+        {% for t in tokens %}
+        <tr>
+          <td>{{ t.name }}</td>
+          <td><time datetime="{{ t.created_at.isoformat() }}">{{ t.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</time></td>
+          <td>{% if t.last_used_at %}<time datetime="{{ t.last_used_at.isoformat() }}">{{ t.last_used_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>{% else %}<span class="muted">не использовался</span>{% endif %}</td>
+          <td>
+            <form method="post" action="/profile/tokens/{{ t.id }}/revoke" class="inline-form">
+              <button type="submit" class="btn small">Отозвать</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+  <form method="post" action="/profile/tokens" class="form-row">
+    <input type="text" name="name" maxlength="100" placeholder="Название, например «скрипт выгрузки»">
+    <button type="submit" class="btn">Создать токен</button>
+  </form>
+</section>
+
+<section class="panel">
+  <h2>Смена пароля</h2>
+  <form method="post" action="/profile/password" class="stack narrow">
+    <label>Текущий пароль <input type="password" name="current" autocomplete="current-password" required></label>
+    <label>Новый пароль (не короче 10 символов) <input type="password" name="new" autocomplete="new-password" minlength="10" required></label>
+    <label>Новый пароль ещё раз <input type="password" name="repeat" autocomplete="new-password" minlength="10" required></label>
+    <button type="submit" class="btn primary">Сменить пароль</button>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', path='app.js') }}?v={{ version }}" defer></script>
+{% endblock %}

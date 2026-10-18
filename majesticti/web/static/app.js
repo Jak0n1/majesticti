@@ -271,6 +271,7 @@
         h("span", { class: "check-meta" },
           h("time", { datetime: state.created_at, text: localTime(state.created_at) }),
           state.case_tag ? h("a", { href: "/case/" + encodeURIComponent(state.case_tag), text: state.case_tag }) : null,
+          state.username ? h("span", { text: state.username }) : null,
           state.private ? h("span", { text: "приватная: не сохраняется" }) : null,
           dom.status,
           dom.answers),
@@ -385,7 +386,7 @@
       var previous = data.sightings.filter(function (s) { return s.check_id !== app.checkId; });
       if (!previous.length) return;
       fill(box, "Встречался ранее: ", previous.slice(0, 5).map(function (s) {
-        var label = localTime(s.created_at) + (s.case_tag ? " · " + s.case_tag : "");
+        var label = localTime(s.created_at) + (s.case_tag ? " · " + s.case_tag : "") + (s.username ? " · " + s.username : "");
         return h("a", { href: "/check/" + encodeURIComponent(s.check_id), text: label });
       }));
     });

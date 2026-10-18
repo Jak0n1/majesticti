@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
+  <meta name="referrer" content="same-origin">
   <title>{% block title %}MajesticTI{% endblock %}</title>
   <link rel="icon" href="{{ url_for('static', path='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ version }}">
@@ -16,9 +16,19 @@
       <span>Majestic<b>TI</b></span>
     </a>
     <nav class="nav">
+      {% if user or not auth_enabled %}
       <a href="/" {% if active == 'check' %}aria-current="page"{% endif %}>Проверка</a>
       <a href="/settings" {% if active == 'settings' %}aria-current="page"{% endif %}>Источники</a>
       <a class="nav-extra" href="/docs">API</a>
+      {% endif %}
+      {% if user %}
+      <a href="/profile" class="user-link" {% if active == 'profile' %}aria-current="page"{% endif %} title="Профиль">{{ user.username }}</a>
+      <form method="post" action="/logout" class="inline-form">
+        <button type="submit" class="icon-btn" title="Выйти" aria-label="Выйти">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5v-2H5V5h5V3Zm6.6 4.4-1.4 1.4 2.2 2.2H9v2h8.4l-2.2 2.2 1.4 1.4L21.2 12l-4.6-4.6Z"/></svg>
+        </button>
+      </form>
+      {% endif %}
       <button type="button" class="icon-btn" id="theme-toggle" title="Сменить тему" aria-label="Сменить тему">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"/></svg>
       </button>

@@ -27,6 +27,8 @@ class PreparedCheck(BaseModel):
     private: bool
     extraction: ExtractionResult
     persisted: bool
+    user_id: int | None = None  # who started it (None when auth is off)
+    username: str | None = None
 
 
 class CheckEvent(BaseModel):
@@ -55,7 +57,13 @@ class CheckService:
         self._clock = clock
 
     async def prepare(
-        self, text: str, *, case_tag: str | None = None, private: bool = False
+        self,
+        text: str,
+        *,
+        case_tag: str | None = None,
+        private: bool = False,
+        user_id: int | None = None,
+        username: str | None = None,
     ) -> PreparedCheck:
         """Extract IOCs and register the check. Raises InputTooLargeError."""
         extraction = extract(text, max_iocs=self._max_iocs)
@@ -67,6 +75,8 @@ class CheckService:
             private=private,
             extraction=extraction,
             persisted=self._history is not None and not private,
+            user_id=user_id,
+            username=username,
         )
         if prepared.persisted and self._history is not None:
             await self._history.create_check(
@@ -75,6 +85,7 @@ class CheckService:
                 case_tag=case_tag,
                 input_hash=hashlib.sha256(text.encode("utf-8")).hexdigest(),
                 iocs=extraction.iocs,
+                user_id=user_id,
             )
         return prepared
 

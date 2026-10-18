@@ -33,6 +33,7 @@
       <a href="/check/{{ c.id }}">
         <time datetime="{{ c.created_at.isoformat() }}">{{ c.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>
         <span class="count">{{ c.ioc_count }} IOC</span>
+        {% if c.username %}<span class="muted">{{ c.username }}</span>{% endif %}
         {% if c.malicious %}<span class="badge v-malicious">{{ c.malicious }} вредоносн.</span>{% endif %}
       </a>
       {% if c.case_tag %}<a class="case-link" href="/case/{{ c.case_tag | urlencode }}">{{ c.case_tag }}</a>{% endif %}

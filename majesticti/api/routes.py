@@ -8,7 +8,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from sqlalchemy import text
 
 from majesticti import __version__
-from majesticti.api.deps import AppContext, Ctx
+from majesticti.api.deps import AppContext, Ctx, User, require_user
 from majesticti.api.export import to_csv, to_json
 from majesticti.api.runs import CheckRun
 from majesticti.api.schemas import (
@@ -30,7 +30,10 @@ from majesticti.core.models import Ioc, SkippedIoc, SourceResult
 from majesticti.db.repo import CheckRecord, CheckSummary
 from majesticti.service import CheckEvent
 
-router = APIRouter(prefix="/api/v1")
+# Every endpoint needs a logged-in user (session cookie or Bearer token) unless auth is off;
+# only the health check is public (Docker healthcheck, monitoring).
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_user)])
+public_router = APIRouter(prefix="/api/v1")
 
 
 # --- helpers --------------------------------------------------------------------------
@@ -82,6 +85,7 @@ def _run_state(ctx: AppContext, run: CheckRun) -> CheckState:
         private=p.private,
         status=state,
         expected=run.expected,
+        username=p.username,
     )
 
 
@@ -98,13 +102,17 @@ def _record_state(ctx: AppContext, record: CheckRecord) -> CheckState:
         private=False,
         status=CheckStatus.DONE,
         expected=len(record.results),
+        username=record.username,
     )
 
 
-async def find_check(check_id: str, ctx: Ctx) -> CheckRun | CheckRecord:
-    """A running/recent check from memory, else a stored one from history."""
+async def find_check(check_id: str, ctx: Ctx, user: User) -> CheckRun | CheckRecord:
+    """A running/recent check from memory, else a stored one from history.
+    A private check is visible to its author only; stored checks are shared by the team."""
     run = ctx.registry.get(check_id)
     if run is not None:
+        if run.prepared.private and user is not None and run.prepared.user_id != user.id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Проверка не найдена")
         return run
     record = await ctx.history.get_check(check_id)
     if record is None:
@@ -134,7 +142,7 @@ async def extract_iocs(body: ExtractRequest, ctx: Ctx) -> ExtractResponse:
 
 
 @router.post("/check", status_code=status.HTTP_201_CREATED)
-async def start_check(body: CheckRequest, ctx: Ctx) -> CheckCreated:
+async def start_check(body: CheckRequest, ctx: Ctx, user: User) -> CheckCreated:
     """Start a check. Results arrive via /stream (SSE) or by polling /check/{id}."""
     if body.sources is not None:
         active = {c.name for c in ctx.connectors if c.configured}
@@ -144,7 +152,13 @@ async def start_check(body: CheckRequest, ctx: Ctx) -> CheckCreated:
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 f"Источники не настроены или не существуют: {', '.join(unknown)}",
             )
-    prepared = await ctx.service.prepare(body.input, case_tag=body.case_tag, private=body.private)
+    prepared = await ctx.service.prepare(
+        body.input,
+        case_tag=body.case_tag,
+        private=body.private,
+        user_id=user.id if user else None,
+        username=user.username if user else None,
+    )
     stream = ctx.service.run(prepared, sources=body.sources, use_cache=not body.no_cache)
     run = ctx.registry.start(prepared, stream, ctx.service.plan_size(prepared, body.sources))
     base = f"{router.prefix}/check/{prepared.id}"
@@ -291,7 +305,7 @@ async def list_sources(ctx: Ctx) -> list[SourceInfo]:
     return sorted(infos, key=lambda i: i.name)
 
 
-@router.get("/health")
+@public_router.get("/health")
 async def health(ctx: Ctx, response: Response) -> Health:
     try:
         async with ctx.sessions() as session:
