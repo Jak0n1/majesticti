@@ -1,0 +1,646 @@
+// MajesticTI check page (TZ §4.4). Talks only to the REST API (F-API-1).
+//
+// Security: everything that comes from sources or users is inserted with textContent /
+// text nodes, never as HTML (NF-S-5). Indicators are shown defanged and are never links;
+// only http(s) links to source pages are clickable (NF-S-7).
+(function () {
+  "use strict";
+
+  // --- strings (one place, so an English UI can be added later: F-UI-5) -----------------
+
+  var T = {
+    agg: { malicious: "Вредоносный", unknown: "Неизвестно", benign: "Чистый" },
+    aggNote: {
+      malicious: "подтверждено источником с высоким доверием",
+      unknown: "нет подтверждения вредоносности",
+      benign: "объект в вашем allowlist",
+    },
+    src: {
+      malicious: "Вредоносный", suspicious: "Подозрительный", benign: "Чистый",
+      unrated: "Без категории", not_found: "Не найден", error: "Ошибка",
+      quota_exceeded: "Лимит исчерпан", unsupported: "Не поддерживается", pending: "ожидание…",
+    },
+    type: {
+      ipv4: "IPv4", ipv6: "IPv6", domain: "Домен", url: "URL",
+      md5: "MD5", sha1: "SHA-1", sha256: "SHA-256",
+    },
+    skip: {
+      non_public_ip: "частный или служебный IP",
+      non_public_domain: "внутренний или служебный домен",
+      file_extension_tld: "похоже на имя файла",
+      limit: "сверх лимита индикаторов за проверку",
+    },
+    trust: { high: "высокое", medium: "среднее", low: "информационный" },
+    unknownNote: "Не найден в источниках или нет подтверждения — это не означает, что объект безопасен.",
+    notFound: "Проверка не найдена. Приватные проверки хранятся в памяти один час и пропадают после перезапуска сервера.",
+    failed: "Проверка прервана внутренней ошибкой: часть ответов могла не прийти. Подробности — в логе сервера.",
+  };
+  var VERDICT_RANK = { malicious: 0, signals: 1, unknown: 2, benign: 3 };
+
+  // --- small helpers ----------------------------------------------------------------------
+
+  function h(tag, attrs) {
+    var node = document.createElement(tag);
+    var key;
+    attrs = attrs || {};
+    for (key in attrs) {
+      var value = attrs[key];
+      if (value === null || value === undefined || value === false) continue;
+      if (key === "class") node.className = value;
+      else if (key === "text") node.textContent = value;
+      else if (key.slice(0, 2) === "on") node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value === true ? "" : String(value));
+    }
+    for (var i = 2; i < arguments.length; i++) append(node, arguments[i]);
+    return node;
+  }
+
+  function append(node, child) {
+    if (child === null || child === undefined || child === false) return;
+    if (Array.isArray(child)) { child.forEach(function (c) { append(node, c); }); return; }
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+
+  function fill(node) {
+    node.replaceChildren();
+    for (var i = 1; i < arguments.length; i++) append(node, arguments[i]);
+    return node;
+  }
+
+  function defang(value) {
+    return String(value).replace(/^http/i, "hxxp").replace(/^ftp/i, "fxp").split(".").join("[.]");
+  }
+
+  function safeUrl(value) {
+    try {
+      var url = new URL(value);
+      return url.protocol === "https:" || url.protocol === "http:" ? url.href : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function localTime(iso) {
+    var date = new Date(iso);
+    return isNaN(date) ? iso : date.toLocaleString("ru-RU", {
+      day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit",
+    });
+  }
+
+  function badge(verdict, label) {
+    return h("span", { class: "badge v-" + verdict, text: label || T.src[verdict] || verdict });
+  }
+
+  function api(path, options) {
+    options = options || {};
+    var init = { method: options.method || "GET", headers: { Accept: "application/json" } };
+    if (options.body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(options.body);
+    }
+    return fetch(path, init).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (data) {
+        if (!response.ok) {
+          var detail = data && data.detail;
+          if (Array.isArray(detail)) detail = detail.map(function (d) { return d.msg; }).join("; ");
+          var error = new Error(detail || "Ошибка " + response.status);
+          error.status = response.status;
+          throw error;
+        }
+        return data;
+      });
+    });
+  }
+
+  function copyButton(label, value) {
+    var button = h("button", { type: "button", class: "btn small", text: label });
+    button.addEventListener("click", function (event) {
+      event.stopPropagation();
+      navigator.clipboard.writeText(value).then(function () {
+        button.textContent = "Скопировано";
+        setTimeout(function () { button.textContent = label; }, 1200);
+      });
+    });
+    return button;
+  }
+
+  function iocKey(ioc) { return ioc.type + ":" + ioc.value; }
+
+  // --- state ------------------------------------------------------------------------------
+
+  var app = {
+    root: null,
+    checkId: null,
+    state: null,
+    items: new Map(), // key → {ioc, defanged, aggregate, results: Map(source → result), position}
+    sources: new Map(),
+    stream: null,
+    expanded: new Set(),
+    sort: { key: "position", dir: 1 },
+    filter: { text: "", type: "", verdict: "" },
+    sightings: new Map(),
+    pendingFrame: 0,
+  };
+
+  function loadSources() {
+    if (app.sources.size) return Promise.resolve();
+    return api("/api/v1/sources").then(function (list) {
+      list.forEach(function (s) { app.sources.set(s.name, s); });
+    });
+  }
+
+  function sourceTitle(name) {
+    var info = app.sources.get(name);
+    return info ? info.title : name;
+  }
+
+  function expectedSources(ioc) {
+    var names = [];
+    app.sources.forEach(function (s) {
+      if (s.configured && !s.disabled && s.passive && s.supported_types.indexOf(ioc.type) !== -1) {
+        names.push(s.name);
+      }
+    });
+    return names;
+  }
+
+  function pendingSources(item) {
+    if (!app.state || app.state.status !== "running") return [];
+    return expectedSources(item.ioc).filter(function (name) { return !item.results.has(name); });
+  }
+
+  function verdictGroup(item) {
+    var a = item.aggregate;
+    if (a.verdict === "unknown" && a.suspicious_sources.length) return "signals";
+    return a.verdict;
+  }
+
+  // --- loading a check --------------------------------------------------------------------
+
+  function openCheck(checkId) {
+    if (app.stream) { app.stream.close(); app.stream = null; }
+    app.checkId = checkId;
+    app.items = new Map();
+    app.expanded = new Set();
+    app.sightings = new Map();
+    app.root.replaceChildren(h("div", { class: "panel empty", text: "Загрузка…" }));
+    return loadSources()
+      .then(function () { return api("/api/v1/check/" + encodeURIComponent(checkId)); })
+      .then(function (state) {
+        setState(state);
+        renderShell();
+        if (state.status === "running") subscribe();
+      })
+      .catch(function (error) {
+        app.root.replaceChildren(
+          h("div", { class: "panel" },
+            h("div", { class: "alert danger", text: error.status === 404 ? T.notFound : error.message }))
+        );
+      });
+  }
+
+  function setState(state) {
+    app.state = state;
+    var items = new Map();
+    state.iocs.forEach(function (entry, position) {
+      var results = new Map();
+      entry.results.forEach(function (r) { results.set(r.source, r); });
+      items.set(iocKey(entry.ioc), {
+        ioc: entry.ioc, defanged: entry.defanged, aggregate: entry.aggregate,
+        results: results, position: position,
+      });
+    });
+    app.items = items;
+  }
+
+  function subscribe() {
+    var stream = new EventSource("/api/v1/check/" + encodeURIComponent(app.checkId) + "/stream");
+    app.stream = stream;
+    stream.addEventListener("result", function (event) {
+      var data = JSON.parse(event.data);
+      var item = app.items.get(iocKey(data.result.ioc));
+      if (!item) return;
+      if (!item.results.has(data.result.source)) app.state.received += 1;
+      item.results.set(data.result.source, data.result);
+      item.aggregate = data.aggregate;
+      scheduleUpdate();
+    });
+    stream.addEventListener("done", function () {
+      stream.close();
+      app.stream = null;
+      // The final state from the API is authoritative (and has the definitive status).
+      api("/api/v1/check/" + encodeURIComponent(app.checkId)).then(function (state) {
+        setState(state);
+        renderShell();
+      });
+    });
+    stream.onerror = function () {
+      if (stream.readyState === EventSource.CLOSED) {
+        app.root.prepend(h("div", { class: "alert warn", text: "Поток результатов прервался. Обновите страницу." }));
+      }
+      // Otherwise EventSource reconnects by itself and resumes via Last-Event-ID.
+    };
+  }
+
+  function scheduleUpdate() {
+    if (app.pendingFrame) return;
+    app.pendingFrame = requestAnimationFrame(function () {
+      app.pendingFrame = 0;
+      updateHeader();
+      updateBody();
+    });
+  }
+
+  // --- rendering: header ----------------------------------------------------------------
+
+  var dom = {};
+
+  function renderShell() {
+    var state = app.state;
+    var single = state.iocs.length === 1;
+    dom.progressBar = h("span");
+    dom.progress = h("div", { class: "progress" }, dom.progressBar);
+    dom.status = h("span");
+    dom.answers = h("span");
+    dom.failed = h("div", { class: "alert danger", text: T.failed, hidden: true });
+
+    var exportBase = "/api/v1/check/" + encodeURIComponent(state.id) + "/export?format=";
+    var head = h("section", { class: "panel" },
+      h("div", { class: "check-head" },
+        h("span", { class: "title", text: state.iocs.length ? "Проверка · " + state.iocs.length + " IOC" : "Проверка" }),
+        h("span", { class: "check-meta" },
+          h("time", { datetime: state.created_at, text: localTime(state.created_at) }),
+          state.case_tag ? h("a", { href: "/case/" + encodeURIComponent(state.case_tag), text: state.case_tag }) : null,
+          state.private ? h("span", { text: "приватная: не сохраняется" }) : null,
+          dom.status,
+          dom.answers),
+        h("span", { class: "spacer" }),
+        state.iocs.length ? h("a", { class: "btn small", href: exportBase + "csv", download: "", text: "CSV" }) : null,
+        state.iocs.length ? h("a", { class: "btn small", href: exportBase + "json", download: "", text: "JSON" }) : null,
+        state.iocs.length ? h("button", { type: "button", class: "btn small", text: "Перепроверить без кэша", onclick: recheck }) : null,
+        h("button", { type: "button", class: "btn small", text: "Новая проверка", onclick: showInput })),
+      dom.progress,
+      dom.failed,
+      renderSkipped(state.skipped));
+
+    dom.body = h("div");
+    app.root.replaceChildren(head, dom.body);
+    if (!state.iocs.length) {
+      dom.body.append(h("div", { class: "panel empty", text: "Индикаторы не найдены во введённом тексте." }));
+    } else if (single) {
+      dom.mode = "single";
+    } else {
+      dom.mode = "multi";
+      dom.body.append(renderMultiShell());
+    }
+    updateHeader();
+    updateBody();
+  }
+
+  function renderSkipped(skipped) {
+    if (!skipped || !skipped.length) return null;
+    return h("details", { class: "skipped" },
+      h("summary", { text: "Не проверялось: " + skipped.length }),
+      h("ul", null, skipped.map(function (s) {
+        return h("li", null, h("span", { class: "mono", text: defang(s.value) }), " — " + (T.skip[s.reason] || s.reason));
+      })));
+  }
+
+  function updateHeader() {
+    var state = app.state;
+    var expected = Math.max(state.expected, state.received);
+    var done = state.status !== "running";
+    dom.progressBar.style.width = (expected ? (100 * state.received) / expected : 100) + "%";
+    dom.progress.classList.toggle("done", done);
+    dom.status.textContent = state.status === "running" ? "идёт проверка…" : state.status === "failed" ? "прервана" : "готово";
+    dom.answers.textContent = "ответов источников: " + state.received + " из " + expected;
+    dom.failed.hidden = state.status !== "failed";
+  }
+
+  function updateBody() {
+    if (dom.mode === "single") renderSingle();
+    else if (dom.mode === "multi") renderRows();
+  }
+
+  // --- rendering: one IOC ---------------------------------------------------------------
+
+  function renderSingle() {
+    var item = app.items.values().next().value;
+    dom.body.replaceChildren(
+      h("section", { class: "panel" }, renderVerdict(item, true)),
+      renderCards(item));
+  }
+
+  function renderVerdict(item, withHero) {
+    var a = item.aggregate;
+    var waiting = pendingSources(item).length;
+    var note = waiting ? "предварительно: ждём " + waiting + " ист." : T.aggNote[a.verdict];
+    var nodes = [];
+    if (withHero) {
+      nodes.push(h("div", { class: "hero" },
+        h("div", { class: "hero-verdict v-" + a.verdict }, T.agg[a.verdict], h("small", { text: note })),
+        h("div", null,
+          h("div", { class: "ioc-line" },
+            h("span", { class: "badge", text: T.type[item.ioc.type] }),
+            h("span", { class: "ioc-value", text: item.defanged })),
+          h("div", { class: "ioc-line", style: null },
+            copyButton("Копировать", item.ioc.value),
+            copyButton("Копировать defang", item.defanged)))));
+    }
+    nodes.push(renderAlerts(item));
+    nodes.push(renderSightings(item));
+    return nodes;
+  }
+
+  function renderAlerts(item) {
+    var a = item.aggregate;
+    var alerts = [];
+    if (a.conflict) {
+      alerts.push(h("div", { class: "alert danger", text: "Источники противоречат друг другу: одни считают объект вредоносным, другие — чистым." }));
+    }
+    if (a.verdict === "malicious" && a.malicious_sources.length) {
+      alerts.push(h("div", { class: "alert danger", text: "Вредоносный по данным: " + a.malicious_sources.map(sourceTitle).join(", ") + "." }));
+    }
+    if (a.suspicious_sources.length) {
+      alerts.push(h("div", { class: "alert warn", text: "Есть подозрительные сигналы: " + a.suspicious_sources.map(sourceTitle).join(", ") + "." }));
+    }
+    if (a.verdict === "unknown" && !pendingSources(item).length) {
+      alerts.push(h("div", { class: "alert info", text: T.unknownNote }));
+    }
+    if (a.allowlisted) {
+      alerts.push(h("div", { class: "alert info", text: "Объект в вашем allowlist." }));
+    }
+    return alerts.length ? h("div", { class: "alerts" }, alerts) : null;
+  }
+
+  function renderSightings(item) {
+    // "Seen before" (TZ F-UI-8): loaded once per IOC, rendered into a placeholder.
+    var box = h("div", { class: "sightings" });
+    var key = iocKey(item.ioc);
+    if (!app.sightings.has(key)) {
+      app.sightings.set(key, api("/api/v1/ioc/" + encodeURIComponent(item.ioc.value)).catch(function () { return null; }));
+    }
+    app.sightings.get(key).then(function (data) {
+      if (!data) return;
+      var previous = data.sightings.filter(function (s) { return s.check_id !== app.checkId; });
+      if (!previous.length) return;
+      fill(box, "Встречался ранее: ", previous.slice(0, 5).map(function (s) {
+        var label = localTime(s.created_at) + (s.case_tag ? " · " + s.case_tag : "");
+        return h("a", { href: "/check/" + encodeURIComponent(s.check_id), text: label });
+      }));
+    });
+    return box;
+  }
+
+  // --- rendering: source cards ----------------------------------------------------------
+
+  function renderCards(item) {
+    var cards = [];
+    var names = Array.from(item.results.keys()).sort();
+    names.forEach(function (name) { cards.push(renderCard(item.results.get(name))); });
+    pendingSources(item).forEach(function (name) {
+      cards.push(h("article", { class: "card pending" },
+        h("div", { class: "card-head" },
+          h("span", { class: "card-title", text: sourceTitle(name) }),
+          badge("pending"))));
+    });
+    return h("div", { class: "cards" }, cards);
+  }
+
+  function renderCard(result) {
+    var info = app.sources.get(result.source);
+    var link = result.evidence_url ? safeUrl(result.evidence_url) : null;
+    var details = Object.keys(result.details || {}).filter(function (k) {
+      var v = result.details[k];
+      return v !== null && v !== "" && !(Array.isArray(v) && !v.length) && !(typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length);
+    });
+    return h("article", { class: "card" },
+      h("div", { class: "card-head" },
+        h("span", { class: "card-title", title: sourceTitle(result.source), text: sourceTitle(result.source) }),
+        badge(result.verdict)),
+      result.summary ? h("div", { class: "card-summary", text: result.summary }) : null,
+      result.tags && result.tags.length
+        ? h("div", { class: "tags" }, result.tags.map(function (t) { return h("span", { class: "tag", text: t }); }))
+        : null,
+      result.related && result.related.length ? renderRelated(result.related) : null,
+      details.length ? h("details", { class: "details" },
+        h("summary", { text: "Подробнее" }),
+        h("dl", null, details.map(function (k) {
+          return [h("dt", { text: k }), h("dd", { text: formatValue(result.details[k]) })];
+        }))) : null,
+      h("div", { class: "card-foot" },
+        info ? h("span", { text: "доверие: " + (T.trust[info.trust] || info.trust) }) : null,
+        h("span", { text: result.from_cache ? "из кэша" : result.latency_ms + " мс" }),
+        link ? h("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: "Открыть в источнике ↗" }) : null));
+  }
+
+  function renderRelated(related) {
+    return h("details", { class: "related", open: related.length <= 3 },
+      h("summary", { text: "Связанные объекты: " + related.length + " (не влияют на вердикт)" }),
+      h("ul", null, related.map(function (r) {
+        return h("li", null,
+          badge(r.verdict),
+          h("span", { class: "mono", text: defang(r.value) }),
+          h("span", { class: "muted", text: r.kind + (r.note ? " · " + r.note : "") }));
+      })));
+  }
+
+  function formatValue(value) {
+    var text = Array.isArray(value)
+      ? value.map(function (v) { return typeof v === "object" ? JSON.stringify(v) : String(v); }).join(", ")
+      : typeof value === "object" ? JSON.stringify(value) : String(value);
+    return text.length > 400 ? text.slice(0, 400) + "…" : text;
+  }
+
+  // --- rendering: many IOCs -------------------------------------------------------------
+
+  function renderMultiShell() {
+    var types = [];
+    app.items.forEach(function (item) { if (types.indexOf(item.ioc.type) === -1) types.push(item.ioc.type); });
+    dom.chips = h("div", { class: "summary-chips" });
+    dom.search = h("input", { type: "text", placeholder: "Поиск по индикатору", "aria-label": "Поиск" });
+    dom.search.addEventListener("input", function () { app.filter.text = dom.search.value.trim().toLowerCase(); renderRows(); });
+    dom.type = h("select", { "aria-label": "Тип" },
+      h("option", { value: "", text: "Все типы" }),
+      types.map(function (t) { return h("option", { value: t, text: T.type[t] || t }); }));
+    dom.type.addEventListener("change", function () { app.filter.type = dom.type.value; renderRows(); });
+    dom.verdict = h("select", { "aria-label": "Вердикт" },
+      h("option", { value: "", text: "Все вердикты" }),
+      h("option", { value: "malicious", text: "Вредоносные" }),
+      h("option", { value: "signals", text: "С подозрительными сигналами" }),
+      h("option", { value: "unknown", text: "Неизвестные без сигналов" }),
+      h("option", { value: "benign", text: "Чистые" }));
+    dom.verdict.addEventListener("change", function () { app.filter.verdict = dom.verdict.value; renderRows(); });
+
+    var columns = [
+      ["ioc", "Индикатор", ""], ["type", "Тип", "col-type"], ["verdict", "Вердикт", ""],
+      ["signals", "Сигналы", ""], ["answers", "Ответы", "col-answers"],
+    ];
+    dom.headers = columns.map(function (c) {
+      var th = h("th", { "data-sort": c[0], class: c[2] || null, scope: "col", text: c[1] });
+      th.addEventListener("click", function () {
+        app.sort = { key: c[0], dir: app.sort.key === c[0] ? -app.sort.dir : 1 };
+        renderRows();
+      });
+      return th;
+    });
+    dom.tbody = h("tbody");
+    return h("section", { class: "panel" },
+      dom.chips,
+      h("div", { class: "filters" }, dom.search, dom.type, dom.verdict),
+      h("div", { class: "table-wrap" },
+        h("table", { class: "table" }, h("thead", null, h("tr", null, dom.headers)), dom.tbody)));
+  }
+
+  function renderChips() {
+    var counts = { malicious: 0, signals: 0, unknown: 0, benign: 0 };
+    app.items.forEach(function (item) { counts[verdictGroup(item)] += 1; });
+    var labels = { malicious: "Вредоносных", signals: "С сигналами", unknown: "Неизвестных", benign: "Чистых" };
+    var classes = { malicious: "v-malicious", signals: "v-suspicious", unknown: "v-unknown", benign: "v-benign" };
+    fill(dom.chips, Object.keys(counts).filter(function (k) { return counts[k]; }).map(function (k) {
+      var chip = h("button", { type: "button", class: "badge " + classes[k], text: labels[k] + ": " + counts[k] });
+      chip.addEventListener("click", function () {
+        app.filter.verdict = app.filter.verdict === k ? "" : k;
+        dom.verdict.value = app.filter.verdict;
+        renderRows();
+      });
+      return chip;
+    }));
+  }
+
+  function sortValue(item, key) {
+    switch (key) {
+      case "ioc": return item.ioc.value;
+      case "type": return item.ioc.type;
+      case "verdict": return VERDICT_RANK[verdictGroup(item)];
+      case "signals": return -item.aggregate.suspicious_sources.length;
+      case "answers": return -item.results.size;
+      default: return item.position;
+    }
+  }
+
+  function renderRows() {
+    renderChips();
+    dom.headers.forEach(function (th) {
+      var active = th.getAttribute("data-sort") === app.sort.key;
+      th.setAttribute("aria-sort", active ? (app.sort.dir > 0 ? "ascending" : "descending") : "none");
+    });
+    var f = app.filter;
+    var items = Array.from(app.items.values()).filter(function (item) {
+      if (f.type && item.ioc.type !== f.type) return false;
+      if (f.verdict && verdictGroup(item) !== f.verdict) return false;
+      if (f.text && item.ioc.value.indexOf(f.text) === -1 && item.defanged.toLowerCase().indexOf(f.text) === -1) return false;
+      return true;
+    });
+    items.sort(function (a, b) {
+      var x = sortValue(a, app.sort.key), y = sortValue(b, app.sort.key);
+      if (x < y) return -app.sort.dir;
+      if (x > y) return app.sort.dir;
+      return a.position - b.position;
+    });
+    var rows = [];
+    items.forEach(function (item) {
+      var key = iocKey(item.ioc);
+      var open = app.expanded.has(key);
+      var a = item.aggregate;
+      var waiting = pendingSources(item).length;
+      var row = h("tr", { class: "ioc-row", "aria-expanded": open ? "true" : "false", tabindex: "0" },
+        h("td", { class: "ioc", text: item.defanged }),
+        h("td", { class: "col-type", text: T.type[item.ioc.type] }),
+        h("td", null, badge(a.verdict, T.agg[a.verdict] + (waiting ? "…" : ""))),
+        h("td", null,
+          a.suspicious_sources.length ? h("span", { class: "signals", text: a.suspicious_sources.map(sourceTitle).join(", ") }) : null,
+          a.conflict ? h("span", { class: "conflict", text: " противоречие" }) : null),
+        h("td", { class: "col-answers", text: item.results.size + (waiting ? " / " + (item.results.size + waiting) : "") }));
+      function toggle() {
+        if (app.expanded.has(key)) app.expanded.delete(key); else app.expanded.add(key);
+        renderRows();
+      }
+      row.addEventListener("click", toggle);
+      row.addEventListener("keydown", function (event) {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
+      });
+      rows.push(row);
+      if (open) {
+        rows.push(h("tr", { class: "detail" },
+          h("td", { colspan: "5" },
+            h("div", { class: "ioc-line" },
+              copyButton("Копировать", item.ioc.value),
+              copyButton("Копировать defang", item.defanged)),
+            renderVerdict(item, false),
+            h("div", { style: null }, renderCards(item)))));
+      }
+    });
+    if (!rows.length) {
+      rows.push(h("tr", null, h("td", { colspan: "5", class: "empty", text: "Нет индикаторов под выбранные фильтры" })));
+    }
+    fill(dom.tbody, rows);
+  }
+
+  // --- input form -----------------------------------------------------------------------
+
+  function showInput() {
+    var panel = document.getElementById("input-panel");
+    panel.hidden = false;
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    document.getElementById("input").focus();
+  }
+
+  function startCheck(body) {
+    return api("/api/v1/check", { method: "POST", body: body }).then(function (created) {
+      var recent = document.getElementById("recent");
+      if (recent) recent.hidden = true;
+      history.pushState({ checkId: created.check_id }, "", "/check/" + created.check_id);
+      return openCheck(created.check_id);
+    });
+  }
+
+  function recheck() {
+    var state = app.state;
+    var input = state.iocs.map(function (entry) { return entry.ioc.value; }).join("\n");
+    startCheck({ input: input, case_tag: state.case_tag, private: state.private, no_cache: true })
+      .catch(function (error) { alert(error.message); });
+  }
+
+  function bindForm() {
+    var form = document.getElementById("check-form");
+    if (!form) return;
+    var input = document.getElementById("input");
+    var submit = document.getElementById("submit");
+    var errorBox = document.getElementById("form-error");
+    input.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+        event.preventDefault();
+        form.requestSubmit();
+      }
+    });
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      errorBox.hidden = true;
+      submit.disabled = true;
+      startCheck({
+        input: input.value,
+        case_tag: document.getElementById("case-tag").value.trim() || null,
+        private: document.getElementById("private").checked,
+        no_cache: document.getElementById("no-cache").checked,
+      }).catch(function (error) {
+        errorBox.textContent = error.message;
+        errorBox.hidden = false;
+      }).then(function () { submit.disabled = false; });
+    });
+  }
+
+  // --- boot -------------------------------------------------------------------------------
+
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("time[datetime]").forEach(function (node) {
+      node.textContent = localTime(node.getAttribute("datetime"));
+    });
+    bindForm();
+    app.root = document.getElementById("result");
+    if (!app.root) return;
+    window.addEventListener("popstate", function () { location.reload(); });
+    var checkId = app.root.getAttribute("data-check-id");
+    if (checkId) openCheck(checkId);
+  });
+})();

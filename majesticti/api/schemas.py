@@ -27,7 +27,7 @@ class ExtractResponse(BaseModel):
 
 class CheckRequest(BaseModel):
     input: str = Field(description="IOC, list or free text (up to 1 MB)")
-    case_tag: str | None = Field(default=None, max_length=200)
+    case_tag: str | None = Field(default=None, max_length=100)  # checks.case_tag column
     sources: list[str] | None = Field(default=None, description="only these sources")
     private: bool = Field(default=False, description="do not store in history")
     no_cache: bool = Field(default=False, description="ignore cached answers")

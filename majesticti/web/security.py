@@ -1,0 +1,89 @@
+"""HTTP hardening for the UI and API (TZ NF-S-5, NF-S-6, F-UI-9).
+
+- Host check: answers only to MTI_ALLOWED_HOSTS, so a malicious site cannot reach the
+  local instance through DNS rebinding.
+- Origin check: state-changing requests from another origin are refused (CSRF). The JSON
+  API already needs a CORS preflight that we never grant; this also covers form posts.
+- Security headers on every response; the CSP allows only same-origin resources, so the
+  UI works in isolated networks and injected markup cannot load or run anything.
+
+Pure ASGI (not BaseHTTPMiddleware) so SSE responses keep streaming.
+"""
+
+from urllib.parse import urlsplit
+
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.responses import PlainTextResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+CSP = "; ".join(
+    [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self' data:",
+        "connect-src 'self'",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "form-action 'self'",
+        "frame-ancestors 'none'",
+    ]
+)
+HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    # Source pages opened from the UI must not learn the check URL.
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
+# FastAPI's Swagger UI / ReDoc load their assets from a CDN; they get no CSP.
+DOCS_PATHS = ("/docs", "/redoc")
+
+
+def _hostname(host_header: str) -> str:
+    """'127.0.0.1:8000' → '127.0.0.1', '[::1]:8000' → '::1'."""
+    return (urlsplit(f"//{host_header}").hostname or "").lower()
+
+
+class SecurityMiddleware:
+    def __init__(self, app: ASGIApp, *, allowed_hosts: frozenset[str]) -> None:
+        self.app = app
+        self.any_host = "*" in allowed_hosts
+        self.allowed_hosts = frozenset(h.lower() for h in allowed_hosts)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        host = headers.get("host", "")
+        if not self.any_host and _hostname(host) not in self.allowed_hosts:
+            response = PlainTextResponse(
+                "Host не разрешён. Добавьте его в MTI_ALLOWED_HOSTS.", status_code=400
+            )
+            await response(scope, receive, send)
+            return
+        origin = headers.get("origin")
+        if (
+            scope["method"] not in SAFE_METHODS
+            and origin is not None
+            and urlsplit(origin).netloc.lower() != host.lower()
+        ):
+            response = PlainTextResponse("Запрос с другого источника отклонён", 403)
+            await response(scope, receive, send)
+            return
+
+        with_csp = not scope["path"].startswith(DOCS_PATHS)
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                out = MutableHeaders(scope=message)
+                for name, value in HEADERS.items():
+                    out.setdefault(name, value)
+                if with_csp:
+                    out.setdefault("Content-Security-Policy", CSP)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

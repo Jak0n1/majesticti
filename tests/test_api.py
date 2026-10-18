@@ -65,7 +65,7 @@ class client_for:  # noqa: N801 — used like a function
         self._lifespan = self.app.router.lifespan_context(self.app)
         await self._lifespan.__aenter__()
         self._client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app), base_url="http://test"
+            transport=httpx.ASGITransport(app=self.app), base_url="http://127.0.0.1:8000"
         )
         return self._client
 

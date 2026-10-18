@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% set active = 'check' %}
+{% block content %}
+<section class="panel input-panel" id="input-panel" {% if check_id %}hidden{% endif %}>
+  <form id="check-form" autocomplete="off">
+    <label class="visually-hidden" for="input">Индикаторы</label>
+    <textarea id="input" name="input" rows="7" spellcheck="false" required
+      placeholder="IP, домен, URL, хэш — или вставьте целиком фрагмент лога, письма, отчёта. Обезвреженные hxxp://evil[.]ru тоже подойдут."></textarea>
+    <div class="form-row">
+      <input id="case-tag" name="case_tag" type="text" maxlength="100" placeholder="Метка дела, например INC-2026-042">
+      <label class="check" title="Не сохранять в истории и кэше">
+        <input type="checkbox" id="private" name="private"> Приватная
+      </label>
+      <label class="check" title="Запросить источники заново, не используя кэш">
+        <input type="checkbox" id="no-cache" name="no_cache"> Без кэша
+      </label>
+      <span class="spacer"></span>
+      <span class="hint" id="input-hint">до {{ settings.max_iocs_per_check }} индикаторов · <kbd>Ctrl</kbd>+<kbd>Enter</kbd></span>
+      <button type="submit" class="btn primary" id="submit">Проверить</button>
+    </div>
+    <p class="form-error" id="form-error" role="alert" hidden></p>
+  </form>
+</section>
+
+<section id="result" data-check-id="{{ check_id or '' }}" aria-live="polite"></section>
+
+{% if recent %}
+<section class="panel recent" id="recent">
+  <h2>Недавние проверки</h2>
+  <ul class="recent-list">
+    {% for c in recent %}
+    <li>
+      <a href="/check/{{ c.id }}">
+        <time datetime="{{ c.created_at.isoformat() }}">{{ c.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>
+        <span class="count">{{ c.ioc_count }} IOC</span>
+        {% if c.malicious %}<span class="badge v-malicious">{{ c.malicious }} вредоносн.</span>{% endif %}
+      </a>
+      {% if c.case_tag %}<a class="case-link" href="/case/{{ c.case_tag | urlencode }}">{{ c.case_tag }}</a>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', path='app.js') }}?v={{ version }}" defer></script>
+{% endblock %}

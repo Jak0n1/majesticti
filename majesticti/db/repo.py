@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import Select, delete, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from majesticti.core.cache import utcnow
@@ -111,6 +111,7 @@ class CheckSummary(BaseModel):
     created_at: datetime
     case_tag: str | None
     ioc_count: int
+    malicious: int = 0  # IOCs with the aggregate verdict "malicious"
 
 
 class Sighting(BaseModel):
@@ -243,17 +244,36 @@ class HistoryRepo:
             for r in rows
         ]
 
-    async def case_checks(self, case_tag: str) -> list[CheckSummary]:
-        async with self._sessions() as session:
-            checks = await session.scalars(
-                select(Check).where(Check.case_tag == case_tag).order_by(Check.created_at)
+    async def _summaries(self, query: Select[Check]) -> list[CheckSummary]:
+        malicious = (
+            select(func.count())
+            .where(
+                CheckIoc.check_id == Check.id,
+                CheckIoc.aggregate_verdict == AggregateVerdict.MALICIOUS.value,
             )
-            return [
-                CheckSummary(
-                    id=c.id, created_at=c.created_at, case_tag=c.case_tag, ioc_count=c.ioc_count
-                )
-                for c in checks
-            ]
+            .correlate(Check)
+            .scalar_subquery()
+        )
+        async with self._sessions() as session:
+            rows = (await session.execute(query.add_columns(malicious))).all()
+        return [
+            CheckSummary(
+                id=c.id,
+                created_at=c.created_at,
+                case_tag=c.case_tag,
+                ioc_count=c.ioc_count,
+                malicious=count,
+            )
+            for c, count in rows
+        ]
+
+    async def case_checks(self, case_tag: str) -> list[CheckSummary]:
+        return await self._summaries(
+            select(Check).where(Check.case_tag == case_tag).order_by(Check.created_at)
+        )
+
+    async def recent_checks(self, limit: int = 20) -> list[CheckSummary]:
+        return await self._summaries(select(Check).order_by(Check.created_at.desc()).limit(limit))
 
     async def purge_older_than(self, cutoff: datetime) -> int:
         """Retention (TZ F-HS-3): drop old checks and IOCs no longer referenced by any check."""

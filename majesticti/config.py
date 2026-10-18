@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # Server
     host: str = "127.0.0.1"  # TZ NF-S-1: localhost by default
     port: int = 8000
+    # Host headers the server answers to (DNS-rebinding protection). Add your domain when
+    # publishing behind a reverse proxy; "*" disables the check.
+    allowed_hosts: Annotated[frozenset[str], NoDecode] = frozenset({"127.0.0.1", "localhost"})
     database_url: str = "sqlite+aiosqlite:///./data/majesticti.db"
     log_level: str = "INFO"
 
@@ -36,7 +39,7 @@ class Settings(BaseSettings):
     opentip_daily_limit: int | None = Field(default=None, ge=0)
     otx_key: SecretStr | None = None
 
-    @field_validator("disabled_sources", mode="before")
+    @field_validator("disabled_sources", "allowed_hosts", mode="before")
     @classmethod
     def _split_csv(cls, v: object) -> object:
         if isinstance(v, str):

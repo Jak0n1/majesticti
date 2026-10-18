@@ -239,7 +239,15 @@ async def ioc_history(value: str, ctx: Ctx) -> IocHistory:
     )
 
 
-@router.get("/cases/{tag}")
+@router.get("/checks")
+async def recent_checks(
+    ctx: Ctx, limit: Annotated[int, Query(ge=1, le=200)] = 20
+) -> list[CheckSummary]:
+    """Latest stored checks, newest first (private checks are never listed)."""
+    return await ctx.history.recent_checks(limit)
+
+
+@router.get("/cases/{tag:path}")
 async def case_checks(tag: str, ctx: Ctx) -> list[CheckSummary]:
     """Stored checks with this case tag, oldest first."""
     return await ctx.history.case_checks(tag)

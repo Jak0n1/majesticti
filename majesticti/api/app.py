@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from majesticti import __version__
 from majesticti.api.deps import AppContext
@@ -25,6 +26,8 @@ from majesticti.db.engine import make_engine, make_sessionmaker, upgrade
 from majesticti.db.repo import HistoryRepo, SqlCache, SqlQuota
 from majesticti.log import setup_logging
 from majesticti.service import CheckService
+from majesticti.web.routes import router as web_router
+from majesticti.web.security import SecurityMiddleware
 
 
 def create_app(
@@ -84,6 +87,9 @@ def create_app(
         lifespan=lifespan,
     )
     app.include_router(router)
+    app.include_router(web_router)
+    app.mount("/static", StaticFiles(packages=[("majesticti.web", "static")]), name="static")
+    app.add_middleware(SecurityMiddleware, allowed_hosts=settings.allowed_hosts)
 
     @app.exception_handler(InputTooLargeError)
     async def _too_large(_: Request, exc: InputTooLargeError) -> JSONResponse:

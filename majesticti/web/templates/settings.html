@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% set active = 'settings' %}
+{% block title %}Источники · MajesticTI{% endblock %}
+{% block content %}
+<section class="panel">
+  <h1>Источники</h1>
+  <p class="muted">Ключи задаются в файле <code>.env</code> в корне проекта и никогда не показываются здесь.
+    После изменения <code>.env</code> перезапустите сервер. Как получить ключи — <code>docs/sources.md</code>.</p>
+  <div class="table-wrap">
+    <table class="table">
+      <thead>
+        <tr><th>Источник</th><th>Типы IOC</th><th>Доверие</th><th>Ключ</th><th>Статус</th><th>Запросов сегодня</th></tr>
+      </thead>
+      <tbody>
+        {% for s in sources %}
+        <tr>
+          <td><b>{{ s.title }}</b><br><code class="muted">{{ s.name }}</code></td>
+          <td>{{ s.supported_types | join(', ') }}</td>
+          <td><span class="badge trust-{{ s.trust.value }}">{{ {'high': 'высокое', 'medium': 'среднее', 'low': 'информационный'}[s.trust.value] }}</span></td>
+          <td>
+            {% if not s.key_required %}<span class="muted">не нужен</span>
+            {% elif s.configured %}<span class="badge ok">задан</span>
+            {% else %}<span class="badge warn">не задан</span>{% endif %}
+          </td>
+          <td>
+            {% if s.disabled %}<span class="badge off">выключен</span>
+            {% elif s.configured %}<span class="badge ok">включён</span>
+            {% else %}<span class="badge off">нет ключа</span>{% endif %}
+          </td>
+          <td>{% if s.daily_limit is not none %}{{ s.used_today }} / {{ s.daily_limit }}{% else %}<span class="muted">без лимита</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<section class="panel">
+  <h2>Параметры</h2>
+  <dl class="kv">
+    <dt>История проверок</dt><dd>{{ 'сохраняется' if settings.history_enabled else 'выключена (MTI_HISTORY_ENABLED=false)' }}</dd>
+    <dt>Индикаторов за проверку</dt><dd>до {{ settings.max_iocs_per_check }}</dd>
+    <dt>Таймаут источника</dt><dd>{{ settings.source_timeout | round(1) }} с</dd>
+    <dt>Allowlist</dt><dd>{{ 'задан' if settings.allowlist_path else 'не задан (MTI_ALLOWLIST_PATH)' }}</dd>
+    <dt>Прокси</dt><dd>{{ 'используется' if settings.proxy else 'нет' }}</dd>
+  </dl>
+</section>
+{% endblock %}

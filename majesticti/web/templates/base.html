@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{% block title %}MajesticTI{% endblock %}</title>
+  <link rel="icon" href="{{ url_for('static', path='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ version }}">
+  <script src="{{ url_for('static', path='theme.js') }}?v={{ version }}"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v6c0 5 3.8 9.3 9 10 5.2-.7 9-5 9-10V6l-9-4Zm0 5.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 0 1 0-9.6Zm0 2.3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg>
+      <span>Majestic<b>TI</b></span>
+    </a>
+    <nav class="nav">
+      <a href="/" {% if active == 'check' %}aria-current="page"{% endif %}>Проверка</a>
+      <a href="/settings" {% if active == 'settings' %}aria-current="page"{% endif %}>Источники</a>
+      <a class="nav-extra" href="/docs">API</a>
+      <button type="button" class="icon-btn" id="theme-toggle" title="Сменить тему" aria-label="Сменить тему">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"/></svg>
+      </button>
+    </nav>
+  </header>
+  <main class="page">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="footer">
+    MajesticTI {{ version }} · пассивные проверки: индикатор видят только владельцы источников
+  </footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
