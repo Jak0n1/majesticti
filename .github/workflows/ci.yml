@@ -110,6 +110,29 @@ jobs:
             --data-binary @- || true)  # the connection may close mid-upload; the code decides
           test "$code" = "413" && grep -q '"detail"' big413.json
 
+      # The commands of docs/deploy.md that nothing else exercises: backup, restore, own certificate.
+      - name: Deploy guide (backup, restore, own certificate)
+        env:
+          MTI_DOMAIN: ti.test
+          COMPOSE_FILE: docker-compose.yml:docker-compose.server.yml
+        run: |
+          docker compose exec -T majesticti python -c "import sqlite3; s = sqlite3.connect('/app/data/majesticti.db'); d = sqlite3.connect('/app/data/backup.db'); s.backup(d); d.close()"
+          docker compose cp majesticti:/app/data/backup.db ./backup.db
+          docker compose exec -T majesticti rm /app/data/backup.db
+          test -s backup.db
+          docker compose stop majesticti
+          docker compose run --rm --no-deps -T majesticti sh -c \
+            'cat > /app/data/majesticti.db && rm -f /app/data/majesticti.db-wal /app/data/majesticti.db-shm' \
+            < backup.db
+          docker compose up -d --wait --wait-timeout 120
+          docker compose exec -T majesticti mti user list | grep -q '^ci'   # the restored users
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=ti.test \
+            -addext subjectAltName=DNS:ti.test -keyout deploy/certs/key.pem -out deploy/certs/cert.pem
+          sudo chown root:root deploy/certs/key.pem && sudo chmod 600 deploy/certs/key.pem
+          MTI_TLS="/certs/cert.pem /certs/key.pem" docker compose up -d --wait --wait-timeout 120
+          curl -fsS --cacert deploy/certs/cert.pem --resolve ti.test:443:127.0.0.1 https://ti.test/login \
+            | grep -q 'MajesticTI'   # Caddy serves our certificate (verified by curl, no -k)
+
       - name: Logs
         if: failure()
         env:

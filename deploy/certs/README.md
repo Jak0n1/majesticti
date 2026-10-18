@@ -8,7 +8,8 @@ deploy/certs/cert.pem   # сертификат (с цепочкой промеж
 deploy/certs/key.pem    # закрытый ключ
 ```
 
-и укажите в `.env`:
+сделайте владельцем ключа `root` (`sudo chown root:root key.pem && sudo chmod 600 key.pem` — Caddy в контейнере
+работает от root без привилегий) и укажите в `.env`:
 
 ```
 MTI_TLS=/certs/cert.pem /certs/key.pem
