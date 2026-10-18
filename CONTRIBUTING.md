@@ -71,11 +71,11 @@ API = "https://api.example.org/v1/lookup"
 
 
 class ExampleConnector(ApiConnector):
-    name = "example"                       # = имя модуля, стабильный id
-    title = "Example Feed"                 # в интерфейсе
+    name = "example"  # = имя модуля, стабильный id
+    title = "Example Feed"  # в интерфейсе
     supported_types = frozenset({IocType.IPV4, IocType.DOMAIN})
-    key_setting = "example_key"            # None, если ключ не нужен
-    trust = Trust.MEDIUM                   # HIGH только для курируемых баз
+    key_setting = "example_key"  # None, если ключ не нужен
+    trust = Trust.MEDIUM  # HIGH только для курируемых баз
     # timeout, cache_ttl, max_concurrency, min_interval, daily_limit_setting — по необходимости
 
     async def fetch(self, ioc: Ioc, client: httpx.AsyncClient) -> Any:
@@ -99,8 +99,8 @@ class ExampleConnector(ApiConnector):
         return self.result(
             ioc,
             verdict,
-            summary=f"Оценка {score}",              # одна строка по-русски для карточки
-            details={"score": score},               # то, что раскрывается в «Подробнее»
+            summary=f"Оценка {score}",  # одна строка по-русски для карточки
+            details={"score": score},  # то, что раскрывается в «Подробнее»
             tags=list(data.get("tags") or []),
             evidence_url=f"https://example.org/ioc/{ioc.value}",
         )
