@@ -1,6 +1,6 @@
 [project]
 name = "majesticti"
-version = "0.2.4"
+version = "0.2.5"
 description = "Self-hosted single-pane IOC lookup portal for incident response"
 readme = "README.md"
 license = "Apache-2.0"
