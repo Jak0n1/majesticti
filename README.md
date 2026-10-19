@@ -61,37 +61,27 @@ docker compose up -d
 
 ## Сервер для команды
 
-Портал на Linux-машине в сети компании, вход по HTTPS с личными учётками. Подробная пошаговая инструкция —
-[`docs/deploy.md`](docs/deploy.md); коротко:
+Портал на сервере с **Ubuntu 24.04** в сети компании, вход по HTTPS с личными учётками. Ставится из
+офлайн-архива со страницы релиза — серверу не нужны ни Docker Hub, ни PyPI, ни GitHub:
 
-1. В `.env` укажите имя портала и (желательно) сертификат корпоративного CA:
+```bash
+tar -xzf majesticti-<версия>-ubuntu24.04-amd64.tar.gz && cd majesticti-<версия>-ubuntu24.04-amd64
+sudo ./install.sh
+```
 
-   ```bash
-   MTI_DOMAIN=ti.corp.local
-   MTI_TLS=/certs/cert.pem /certs/key.pem    # файлы — в deploy/certs/ (см. там README)
-   ```
+Установщик спросит имя портала, ключи источников и сертификат корпоративного CA, поставит Docker из
+репозитория Ubuntu (если его нет), запустит приложение за Caddy (HTTPS на 443, прямой порт 8000 закрыт),
+создаст первого администратора и включит ежедневные копии базы. Дальше — команда `majesticti`:
 
-   Без `MTI_TLS` сертификат выпустит встроенный CA Caddy — браузеры будут предупреждать, пока его корень
-   не добавлен в доверенные.
+```bash
+sudo majesticti user add petrova --generate   # учётки: add, list, passwd, disable, enable
+sudo majesticti status                        # контейнеры, HTTPS, резервные копии
+sudo majesticti update majesticti-<новая версия>-ubuntu24.04-amd64.tar.gz
+```
 
-2. Запуск — приложение за Caddy (HTTPS на 443, редирект с 80; прямой порт 8000 закрыт):
-
-   ```bash
-   export COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml
-   docker compose up -d
-   ```
-
-3. Учётки — на сервере:
-
-   ```bash
-   docker compose exec majesticti mti user add ivanov --admin     # спросит пароль
-   docker compose exec majesticti mti user add petrova --generate # сгенерирует пароль
-   docker compose exec majesticti mti user list
-   docker compose exec majesticti mti user disable petrova        # ушёл из команды
-   docker compose exec majesticti mti user passwd ivanov          # сброс пароля
-   ```
-
-   Сменить свой пароль и выпустить API-токен для скриптов каждый может сам на странице «Профиль».
+Сменить свой пароль и выпустить API-токен для скриптов каждый может сам на странице «Профиль». Подробно —
+сертификаты, сетевой доступ, обновление, копии, неполадки и запуск на других дистрибутивах — в
+[`docs/deploy.md`](docs/deploy.md).
 
 В истории и в делах видно, кто запускал проверку. Сохранённые проверки видит вся команда, приватные — только
 автор. После 5 неверных паролей вход в учётку блокируется на 15 минут.
@@ -157,10 +147,9 @@ crt.sh и RDAP/WHOIS работают без ключей. Источник бе
   отправляет файлы в песочницы.
 - **Сеть и доступ.** По умолчанию сервер доступен только с этой машины. Для команды — `docker-compose.server.yml`:
   HTTPS через Caddy, личные учётки, пароли хранятся в виде хэша scrypt, сессии и API-токены — в виде SHA-256.
-- **На сервере:** `chmod 600 .env` (там ключи источников); доступ к Docker — только у администратора
-  (`docker inspect` показывает переменные окружения); лучше сертификат корпоративного CA, чем встроенный CA Caddy
-  (см. `deploy/certs/README.md`). Приложение должно быть доступно только через Caddy — так настроено в
-  `docker-compose.server.yml`.
+- **На сервере:** установщик сам закрывает `.env` с ключами источников (`600`, `root`) и публикует только
+  Caddy. Доступ к Docker — только у администратора (`docker inspect` показывает переменные окружения); лучше
+  сертификат корпоративного CA, чем встроенный CA Caddy (см. `docs/deploy.md`).
 - Интерфейс защищён строгим CSP без внешних доменов, проверкой `Origin` для изменяющих запросов,
   выводом данных источников только как текста. Контейнер работает от непривилегированного пользователя
   с read-only файловой системой.
@@ -169,7 +158,7 @@ crt.sh и RDAP/WHOIS работают без ключей. Источник бе
 
 | | |
 |---|---|
-| [`docs/deploy.md`](docs/deploy.md) | **развёртывание на Linux-сервере для команды**: Docker, сертификат, учётки, обновление, резервные копии, неполадки |
+| [`docs/deploy.md`](docs/deploy.md) | **развёртывание на сервере для команды** (Ubuntu 24.04, офлайн-архив): установка, сертификат, учётки, обновление, резервные копии, неполадки |
 | [`docs/sources.md`](docs/sources.md) | источники, ключи, как ответы превращаются в вердикты, особенности |
 | [`docs/verdict.md`](docs/verdict.md) | логика вердикта, сигналы, противоречия, allowlist, примеры |
 | [`docs/api.md`](docs/api.md) | REST API и поток результатов; интерактивно — `/docs` при `MTI_API_DOCS=true` |
@@ -200,7 +189,8 @@ cp .env.example .env && docker compose up -d   # → http://127.0.0.1:8000
 docker compose exec majesticti mti user add <name> --admin
 ```
 
-Team server with HTTPS: [`docs/deploy.md`](docs/deploy.md).
+Team server with HTTPS: an offline bundle for Ubuntu 24.04 with a one-command installer (`sudo ./install.sh`) —
+[`docs/deploy.md`](docs/deploy.md).
 
 The UI and docs are in Russian; the code and API are in English.
 

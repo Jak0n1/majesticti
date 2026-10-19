@@ -21,3 +21,4 @@ docs/
 htmlcov/
 dist/
 build/
+packaging/

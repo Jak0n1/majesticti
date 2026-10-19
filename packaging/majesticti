@@ -1,0 +1,573 @@
+#!/usr/bin/env bash
+# MajesticTI server tool for Ubuntu 24.04 (offline bundle, see packaging/build.sh).
+#
+# Installed as /usr/local/bin/majesticti. The bundle's install.sh runs this same script, so
+# installing, updating and day-to-day administration share one implementation.
+set -Eeuo pipefail
+
+readonly PREFIX=/opt/majesticti
+readonly TOOL=/usr/local/bin/majesticti
+readonly UNITS=/etc/systemd/system
+readonly COMPOSE_FILES=docker-compose.yml:docker-compose.server.yml:docker-compose.bundle.yml
+readonly MIN_COMPOSE=2.24.0
+readonly SOURCE_KEYS="MTI_ABUSECH_KEY MTI_OPENTIP_KEY MTI_OTX_KEY"
+# Set by compose or by this tool; an administrator must not override them in .env.
+readonly MANAGED_KEYS=" MTI_HOST MTI_PORT MTI_DATABASE_URL MTI_ALLOWED_HOSTS MTI_TRUSTED_PROXIES \
+MTI_TLS COMPOSE_FILE COMPOSE_PROJECT_NAME "
+
+ASSUME_YES=0
+CONFIG_FILE=""
+ADMIN_PASS=""
+declare -A CFG=()
+
+say() { printf '%s\n' "$*"; }
+step() { printf '\n==> %s\n' "$*"; }
+warn() { printf '⚠ %s\n' "$*" >&2; }
+die() {
+	printf 'Ошибка: %s\n' "$*" >&2
+	exit 1
+}
+
+need_root() {
+	[[ $EUID -eq 0 ]] || die "нужны права root: sudo $*"
+}
+
+confirm() { # QUESTION — yes by default; --yes / --config answer yes without asking
+	local answer
+	((ASSUME_YES)) && return 0
+	[[ -t 0 ]] || die "нет терминала для вопроса «$1» — запустите с --yes"
+	read -r -p "$1 [Y/n] " answer
+	[[ -z $answer || $answer =~ ^[YyДд] ]]
+}
+
+compose() { (cd "$PREFIX" && docker compose "$@"); }
+
+running() { [[ -n $(compose ps --status running -q "$1" 2>/dev/null) ]]; }
+
+version_ge() { # A B — A >= B
+	[[ $(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1) == "$2" ]]
+}
+
+is_ipv4() { [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
+
+valid_domain() {
+	local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+	is_ipv4 "$1" || [[ $1 =~ ^$label(\.$label)*$ && ! $1 =~ ^[0-9.]+$ ]]
+}
+
+# --- .env ------------------------------------------------------------------------------------
+
+env_get() { # KEY [FILE] — the value of KEY (the last assignment wins, quotes stripped)
+	local file=${2:-$PREFIX/.env}
+	[[ -r $file ]] || return 0
+	awk -v k="$1" '
+		index($0, k "=") == 1 { v = substr($0, length(k) + 2) }
+		END {
+			if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+			print v
+		}' "$file"
+}
+
+env_set() { # KEY VALUE [FILE] — replaces KEY (or its commented-out example), else appends
+	local file=${3:-$PREFIX/.env} tmp
+	[[ $2 != *"'"* && $2 != *$'\n'* ]] || die "значение $1 не может содержать ' или перевод строки"
+	tmp=$(mktemp "$file.XXXXXX")
+	# Single quotes: compose takes the value literally, `$` in a key or a proxy password is safe.
+	KEY=$1 VAL=$2 awk '
+		BEGIN { k = ENVIRON["KEY"]; line = k "=\047" ENVIRON["VAL"] "\047" }
+		index($0, k "=") == 1 || index($0, "# " k "=") == 1 {
+			if (!done) print line
+			done = 1
+			next
+		}
+		{ print }
+		END { if (!done) print line }' "$file" >"$tmp"
+	chmod 600 "$tmp"
+	mv "$tmp" "$file"
+}
+
+# The compose layout and the file's permissions are what the bundle relies on: set them on every
+# install and update, whatever happened to the file in between.
+env_enforce() {
+	env_set COMPOSE_PROJECT_NAME majesticti
+	env_set COMPOSE_FILE "$COMPOSE_FILES"
+	chown root:root "$PREFIX/.env"
+	chmod 600 "$PREFIX/.env"
+}
+
+# --- certificates ----------------------------------------------------------------------------
+
+check_cert() { # CERT KEY NAME — a valid, current pair issued for NAME
+	local cert=$1 key=$2 name=$3 how=-checkhost
+	[[ -r $cert ]] || die "не читается сертификат $cert"
+	[[ -r $key ]] || die "не читается ключ $key"
+	openssl x509 -noout -in "$cert" 2>/dev/null || die "$cert — не сертификат PEM"
+	openssl pkey -noout -passin pass: -in "$key" 2>/dev/null ||
+		die "$key — не закрытый ключ PEM или он зашифрован паролем (Caddy нужен ключ без пароля)"
+	[[ "$(openssl x509 -noout -pubkey -in "$cert" | sha256sum)" == \
+		"$(openssl pkey -pubout -passin pass: -in "$key" | sha256sum)" ]] ||
+		die "ключ $key не подходит к сертификату $cert"
+	is_ipv4 "$name" && how=-checkip
+	openssl x509 -noout -in "$cert" "$how" "$name" | grep -q ' does match' ||
+		die "сертификат $cert выпущен не на $name — браузеры будут предупреждать"
+	openssl x509 -noout -in "$cert" -checkend 0 >/dev/null || die "срок действия $cert истёк"
+	openssl x509 -noout -in "$cert" -checkend 2592000 >/dev/null ||
+		warn "сертификат истекает меньше чем через 30 дней: $(openssl x509 -noout -enddate -in "$cert")"
+}
+
+put_cert() { # CERT KEY — into deploy/certs; the key owned by root, 600 (Caddy runs as root, no caps)
+	local dir=$PREFIX/deploy/certs
+	install -d -m 755 "$dir"
+	[[ $1 -ef $dir/cert.pem ]] || install -m 644 -o root -g root "$1" "$dir/cert.pem"
+	[[ $2 -ef $dir/key.pem ]] || install -m 600 -o root -g root "$2" "$dir/key.pem"
+	chown root:root "$dir/cert.pem" "$dir/key.pem"
+	chmod 644 "$dir/cert.pem"
+	chmod 600 "$dir/key.pem"
+}
+
+# --- installation ----------------------------------------------------------------------------
+
+preflight() { # BUNDLE
+	local ID="" VERSION_ID="" PRETTY_NAME="" arch free_kb
+	# shellcheck source=/dev/null
+	. /etc/os-release
+	[[ $ID == ubuntu && $VERSION_ID == 24.04 ]] ||
+		die "архив собран для Ubuntu 24.04, а здесь ${PRETTY_NAME:-неизвестная система}"
+	arch=$(dpkg --print-architecture)
+	[[ $arch == "$(<"$1/ARCH")" ]] ||
+		die "архив для $(<"$1/ARCH"), а сервер $arch — нужен архив majesticti-…-ubuntu24.04-$arch.tar.gz"
+	(cd "$1" && sha256sum --quiet --strict -c SHA256SUMS) ||
+		die "архив повреждён (не сходятся контрольные суммы) — скопируйте его заново"
+	free_kb=$(df -Pk /var/lib | awk 'NR == 2 { print $4 }')
+	((free_kb > 3 * 1024 * 1024)) || die "в /var/lib меньше 3 ГБ свободного места — образам Docker не хватит"
+}
+
+ensure_docker() {
+	local pkg version
+	if ! command -v docker >/dev/null; then
+		confirm "Docker не установлен. Установить docker.io и docker-compose-v2 из репозитория Ubuntu?" ||
+			die "без Docker установка невозможна"
+		step "Установка Docker (apt)"
+		{
+			DEBIAN_FRONTEND=noninteractive apt-get update -q &&
+				DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io docker-compose-v2
+		} || die "apt не установил Docker: нужен доступ к репозиторию Ubuntu или его зеркалу.
+Либо поставьте Docker сами (docker.io + docker-compose-v2) и запустите установку снова."
+	fi
+	systemctl enable --now docker.service >/dev/null 2>&1 || true
+	docker info >/dev/null 2>&1 || die "Docker не отвечает — смотрите systemctl status docker"
+	if ! docker compose version >/dev/null 2>&1; then
+		# Docker CE from download.docker.com ships compose as docker-compose-plugin.
+		pkg=docker-compose-v2
+		dpkg -s docker-ce >/dev/null 2>&1 && pkg=docker-compose-plugin
+		confirm "Нет плагина Docker Compose. Установить $pkg?" || die "без Docker Compose установка невозможна"
+		DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$pkg" || die "apt не установил $pkg"
+	fi
+	version=$(docker compose version --short)
+	version=${version#v}
+	version=${version%%[+-]*}
+	version_ge "$version" "$MIN_COMPOSE" ||
+		die "Docker Compose $version слишком старый, нужен $MIN_COMPOSE или новее"
+}
+
+read_config() { # FILE — KEY=VALUE lines; never sourced, so the file cannot run commands
+	local file=$1 line key value n=0
+	[[ -r $file ]] || die "не читается файл настроек $file"
+	while IFS= read -r line || [[ -n $line ]]; do
+		n=$((n + 1))
+		line=${line%$'\r'}
+		[[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+		[[ $line =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || die "$file:$n: ожидается КЛЮЧ=значение"
+		key=${BASH_REMATCH[1]}
+		value=${BASH_REMATCH[2]}
+		if [[ $value =~ ^\"(.*)\"$ || $value =~ ^\'(.*)\'$ ]]; then
+			value=${BASH_REMATCH[1]}
+		else # as in .env: an unquoted value ends at " #"
+			value=$(sed -E 's/[[:space:]]+#.*$//; s/[[:space:]]+$//' <<<"$value")
+		fi
+		case $key in
+		CERT_FILE | KEY_FILE | ADMIN_USER) ;;
+		MTI_*) [[ $MANAGED_KEYS != *" $key "* ]] || die "$file:$n: $key задаётся автоматически — уберите" ;;
+		*) die "$file:$n: неизвестный параметр $key" ;;
+		esac
+		CFG[$key]=$value
+	done <"$file"
+}
+
+ask() { # KEY PROMPT [DEFAULT] [secret] — from the config file, or asked on the terminal
+	local key=$1 prompt=$2 default=${3:-} answer
+	if [[ -n $CONFIG_FILE ]]; then
+		answer=${CFG[$key]:-$default}
+	elif [[ ${4:-} == secret ]]; then
+		read -r -s -p "$prompt: " answer
+		if [[ -n $answer ]]; then say "(задан)"; else say "(пусто)"; fi
+	else
+		read -r -p "$prompt${default:+ [$default]}: " answer
+		answer=${answer:-$default}
+	fi
+	CFG[$key]=$answer
+}
+
+collect_settings() {
+	local key
+	if [[ -z $CONFIG_FILE ]]; then
+		[[ -t 0 ]] || die "нет терминала для вопросов — передайте настройки файлом: sudo ./install.sh --config FILE"
+		step "Настройки (Enter — пропустить необязательное)"
+		say "Имя портала откроют аналитики в браузере; DNS-имя должно указывать на этот сервер."
+	fi
+	while :; do
+		ask MTI_DOMAIN "Имя портала, например ti.corp.local"
+		CFG[MTI_DOMAIN]=${CFG[MTI_DOMAIN],,}
+		valid_domain "${CFG[MTI_DOMAIN]}" && break
+		[[ -z $CONFIG_FILE ]] || die "MTI_DOMAIN: «${CFG[MTI_DOMAIN]}» — не имя хоста"
+		say "Нужно имя хоста (ti.corp.local) или IPv4-адрес."
+	done
+	if is_ipv4 "${CFG[MTI_DOMAIN]}"; then
+		warn "портал по IP-адресу: сертификаты на IP корпоративные CA выпускают редко — лучше DNS-имя"
+	fi
+
+	[[ -n $CONFIG_FILE ]] || say $'\nКлючи источников (как получить — docs/sources.md); без ключа источник не работает.'
+	ask MTI_ABUSECH_KEY "abuse.ch Auth-Key" "" secret
+	ask MTI_OPENTIP_KEY "Kaspersky OpenTIP token" "" secret
+	ask MTI_OTX_KEY "AlienVault OTX key" "" secret
+	ask MTI_PROXY "HTTP-прокси для выхода в интернет, например http://proxy.corp.local:3128"
+
+	if [[ -z $CONFIG_FILE ]]; then
+		say $'\nСертификат корпоративного CA на это имя (PEM). Пусто — Caddy выпустит свой, и браузеры'
+		say "будут предупреждать, пока его корень не установлен на машинах команды."
+	fi
+	while :; do
+		ask CERT_FILE "Файл сертификата (с цепочкой промежуточных CA)"
+		[[ -z ${CFG[CERT_FILE]} ]] && break
+		ask KEY_FILE "Файл закрытого ключа"
+		[[ -n ${CFG[KEY_FILE]} ]] || die "к сертификату нужен ключ (KEY_FILE)"
+		# A subshell: on the terminal a wrong file is asked again instead of ending the install.
+		(check_cert "${CFG[CERT_FILE]}" "${CFG[KEY_FILE]}" "${CFG[MTI_DOMAIN]}") && break
+		[[ -z $CONFIG_FILE ]] || exit 1
+	done
+
+	ask ADMIN_USER $'\nИмя первого администратора' admin
+	for key in "${!CFG[@]}"; do
+		[[ ${CFG[$key]} != *"'"* && ${CFG[$key]} != *$'\n'* ]] || die "$key не может содержать '"
+	done
+}
+
+write_env() { # BUNDLE
+	local key
+	(umask 077 && cp "$1/files/.env.example" "$PREFIX/.env")
+	cat >>"$PREFIX/.env" <<EOF
+
+# --- Server bundle (install.sh) ------------------------------------------------
+# Change settings here, then apply them: sudo majesticti restart
+# Daily backups kept in $PREFIX/backups (0 = keep all)
+# MTI_BACKUP_KEEP=14
+EOF
+	for key in "${!CFG[@]}"; do
+		case $key in
+		CERT_FILE | KEY_FILE | ADMIN_USER) ;;
+		*) [[ -z ${CFG[$key]} ]] || env_set "$key" "${CFG[$key]}" ;;
+		esac
+	done
+	[[ -z ${CFG[CERT_FILE]:-} ]] || env_set MTI_TLS "/certs/cert.pem /certs/key.pem"
+	env_enforce
+}
+
+check_ports() {
+	local busy
+	busy=$(ss -Hltnp '( sport = :80 or sport = :443 )')
+	[[ -z $busy ]] || die "порты 80/443 уже заняты — освободите их (портал работает через них):
+$busy"
+}
+
+install_files() { # BUNDLE
+	local files=$1/files
+	install -d -m 755 "$PREFIX" "$PREFIX/deploy" "$PREFIX/deploy/certs"
+	install -d -m 700 "$PREFIX/backups"
+	install -m 644 "$files/docker-compose.yml" "$files/docker-compose.server.yml" \
+		"$files/docker-compose.bundle.yml" "$files/.env.example" "$1/README.txt" "$PREFIX/"
+	install -m 644 "$files/deploy/Caddyfile" "$PREFIX/deploy/"
+	install -m 644 "$files/deploy/certs/README.md" "$PREFIX/deploy/certs/"
+	if [[ -f $PREFIX/deploy/certs/key.pem ]]; then
+		chown root:root "$PREFIX/deploy/certs/key.pem"
+		chmod 600 "$PREFIX/deploy/certs/key.pem"
+	fi
+}
+
+install_tool() { # BUNDLE
+	# A new file renamed over the old one: `majesticti update` is still running the old copy, and
+	# bash reads a script as it goes — rewritten in place, it would run pieces of the new one.
+	install -m 755 "$1/files/majesticti" "$TOOL.new"
+	mv -f "$TOOL.new" "$TOOL"
+	install -m 644 "$1/files/systemd/majesticti-backup.service" \
+		"$1/files/systemd/majesticti-backup.timer" "$UNITS/"
+	systemctl daemon-reload
+	systemctl enable --now majesticti-backup.timer >/dev/null 2>&1 ||
+		warn "не включился таймер резервных копий: systemctl status majesticti-backup.timer"
+}
+
+start_stack() {
+	step "Запуск"
+	if ! compose up -d --remove-orphans --wait --wait-timeout 300; then
+		compose ps -a >&2 || true
+		compose logs --tail 40 >&2 || true
+		die "портал не запустился (журналы выше). Настройки — в $PREFIX/.env: поправьте их и запустите установку снова"
+	fi
+}
+
+ensure_admin() { # NAME — only while there are no users at all
+	local out
+	compose exec -T majesticti mti user list | grep -q '^Пользователей нет' || return 0
+	out=$(compose exec -T majesticti mti user add "$1" --admin --generate) ||
+		die "не удалось создать администратора $1: $out"
+	ADMIN_PASS=$(sed -n 's/^Сгенерированный пароль: //p' <<<"$out")
+}
+
+check_https() { # the portal answers through Caddy
+	local domain code
+	domain=$(env_get MTI_DOMAIN)
+	code=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' --resolve "$domain:443:127.0.0.1" \
+		"https://$domain/api/v1/health" || true)
+	[[ $code == 200 ]]
+}
+
+cmd_install() { # BUNDLE [--config FILE] [--yes]
+	local bundle=$1 version current="" key missing=""
+	shift
+	while (($#)); do
+		case $1 in
+		--config)
+			CONFIG_FILE=${2:?--config: укажите файл}
+			ASSUME_YES=1
+			shift 2
+			;;
+		-y | --yes)
+			ASSUME_YES=1
+			shift
+			;;
+		-h | --help)
+			say "Установка и обновление MajesticTI: sudo ./install.sh [--config FILE] [--yes] — см. README.txt"
+			return 0
+			;;
+		*) die "неизвестный параметр $1 (см. README.txt)" ;;
+		esac
+	done
+	need_root ./install.sh
+	version=$(<"$bundle/VERSION")
+	step "MajesticTI $version → $PREFIX"
+	preflight "$bundle"
+	ensure_docker
+
+	if [[ -f $PREFIX/.env ]]; then
+		# An update, a re-run after a failed install or a former manual (git) installation in the same
+		# directory: the settings and the data volumes (project "majesticti") stay as they are.
+		[[ -f $PREFIX/VERSION ]] && current=$(<"$PREFIX/VERSION")
+		if [[ -n $current ]] && ! version_ge "$version" "$current"; then
+			warn "установлена $current, архив — $version (откат). Если $current меняла схему базы,"
+			warn "после отката восстановите копию, сделанную перед обновлением: sudo majesticti restore …"
+			confirm "Откатить на $version?" || exit 1
+		fi
+		say "Обновление${current:+ с $current}: настройки и данные сохраняются"
+		[[ -z $CONFIG_FILE ]] || warn "портал уже установлен — $CONFIG_FILE не применяется (настройки — в $PREFIX/.env)"
+		step "Загрузка образов"
+		docker load -q -i "$bundle/images.tar"
+		if [[ -f $PREFIX/docker-compose.yml ]] && running majesticti; then
+			step "Резервная копия перед обновлением"
+			cmd_backup
+		else
+			warn "портал не запущен — копию базы перед обновлением сделать нельзя"
+		fi
+		install_files "$bundle"
+		env_enforce
+	else
+		[[ -z $CONFIG_FILE ]] || read_config "$CONFIG_FILE"
+		collect_settings
+		check_ports
+		step "Загрузка образов"
+		docker load -q -i "$bundle/images.tar"
+		install_files "$bundle"
+		write_env "$bundle"
+		[[ -z ${CFG[CERT_FILE]:-} ]] || put_cert "${CFG[CERT_FILE]}" "${CFG[KEY_FILE]}"
+	fi
+
+	start_stack
+	ensure_admin "${CFG[ADMIN_USER]:-admin}"
+	install_tool "$bundle"
+	printf '%s\n' "$version" >"$PREFIX/VERSION"
+	check_https || die "портал запущен, но не отвечает по HTTPS — sudo majesticti status"
+
+	step "Готово: MajesticTI $version — https://$(env_get MTI_DOMAIN)"
+	if [[ -n $ADMIN_PASS ]]; then
+		say "Администратор: ${CFG[ADMIN_USER]:-admin}"
+		say "Пароль:        $ADMIN_PASS"
+		say "               (показан один раз; сменить — страница «Профиль»)"
+	fi
+	for key in $SOURCE_KEYS; do [[ -n $(env_get "$key") ]] || missing+=" $key"; done
+	[[ -z $missing ]] ||
+		warn "не заданы ключи:$missing — эти источники не работают. Впишите их в $PREFIX/.env и: sudo majesticti restart"
+	[[ -n $(env_get MTI_TLS) ]] ||
+		say "Сертификат — встроенный CA Caddy. Корень для машин команды: sudo majesticti ca-cert; свой сертификат: sudo majesticti cert"
+	say "Копии базы делаются каждую ночь в $PREFIX/backups. Остальные команды: majesticti help"
+}
+
+# --- administration --------------------------------------------------------------------------
+
+require_installed() {
+	[[ -f $PREFIX/.env && -f $PREFIX/docker-compose.bundle.yml ]] ||
+		die "MajesticTI не установлен в $PREFIX — запустите install.sh из архива"
+}
+
+cmd_backup() {
+	local ts tmp dest keep out
+	running majesticti || die "портал не запущен — копию базы сделать нельзя (sudo majesticti start)"
+	ts=$(date +%Y-%m-%d-%H%M%S)
+	tmp=/app/data/backup-$ts.db
+	dest=$PREFIX/backups/majesticti-$ts.db
+	install -d -m 700 "$PREFIX/backups"
+	# The SQLite online backup API: a consistent copy while the portal keeps working.
+	if ! compose exec -T majesticti python - "$tmp" <<'PY'; then
+import sqlite3, sys
+src = sqlite3.connect("/app/data/majesticti.db")
+dst = sqlite3.connect(sys.argv[1])
+src.backup(dst)
+check = dst.execute("PRAGMA quick_check").fetchone()[0]
+dst.close()
+sys.exit(0 if check == "ok" else f"quick_check: {check}")
+PY
+		compose exec -T majesticti rm -f "$tmp" || true
+		die "не удалось сделать копию базы"
+	fi
+	out=$(compose cp "majesticti:$tmp" "$dest" 2>&1) || {
+		compose exec -T majesticti rm -f "$tmp" || true
+		die "не удалось скопировать базу из контейнера: $out"
+	}
+	compose exec -T majesticti rm -f "$tmp"
+	chown root:root "$dest"
+	chmod 600 "$dest"
+	say "Копия базы: $dest ($(du -h "$dest" | cut -f 1))"
+
+	keep=$(env_get MTI_BACKUP_KEEP)
+	[[ $keep =~ ^[0-9]+$ ]] || keep=14
+	if ((keep > 0)); then
+		find "$PREFIX/backups" -maxdepth 1 -name 'majesticti-*.db' -printf '%T@ %p\n' |
+			sort -rn | tail -n +$((keep + 1)) | cut -d ' ' -f 2- | xargs -r rm -f --
+	fi
+}
+
+cmd_restore() { # [--yes] FILE
+	local file
+	[[ ${1:-} == -y || ${1:-} == --yes ]] && ASSUME_YES=1 && shift
+	file=${1:-}
+	[[ -f $file ]] || die "укажите копию: sudo majesticti restore $PREFIX/backups/majesticti-….db"
+	[[ $(head -c 15 "$file") == "SQLite format 3" ]] || die "$file — не база SQLite"
+	confirm "Заменить базу портала копией $file? Текущая будет сохранена в $PREFIX/backups" || exit 1
+	if running majesticti; then cmd_backup; fi
+	compose stop majesticti
+	compose run --rm --no-deps -T majesticti sh -c \
+		'cat > /app/data/majesticti.db && rm -f /app/data/majesticti.db-wal /app/data/majesticti.db-shm' <"$file"
+	compose up -d --wait --wait-timeout 300
+	say "База восстановлена из $file"
+}
+
+cmd_update() { # ARCHIVE [install.sh options]
+	local archive=${1:-} tmp dir
+	[[ -f $archive ]] ||
+		die "укажите архив: sudo majesticti update majesticti-X.Y.Z-ubuntu24.04-$(dpkg --print-architecture).tar.gz"
+	shift
+	if [[ -f $archive.sha256 ]]; then
+		(cd "$(dirname "$archive")" && sha256sum --quiet -c "$(basename "$archive").sha256") ||
+			die "архив повреждён: не сходится $archive.sha256"
+	fi
+	tmp=$(mktemp -d /var/tmp/majesticti-update.XXXXXX)
+	# shellcheck disable=SC2064  # expand now: $tmp is local
+	trap "rm -rf '$tmp'" EXIT
+	tar -xzf "$archive" -C "$tmp"
+	dir=$(find "$tmp" -mindepth 2 -maxdepth 2 -name install.sh -printf '%h\n' | head -n 1)
+	[[ -n $dir ]] || die "$archive — не архив MajesticTI (нет install.sh)"
+	bash "$dir/install.sh" "$@"
+}
+
+cmd_cert() { # CERT KEY
+	[[ $# -eq 2 ]] || die "использование: sudo majesticti cert сертификат.pem ключ.pem"
+	check_cert "$1" "$2" "$(env_get MTI_DOMAIN)"
+	put_cert "$1" "$2"
+	env_set MTI_TLS "/certs/cert.pem /certs/key.pem"
+	# Caddy reads certificate files at start: recreate it even when only the files changed.
+	compose up -d --no-deps --force-recreate --wait caddy
+	check_https || die "Caddy не отвечает с новым сертификатом — sudo majesticti logs caddy"
+	say "Сертификат установлен, действует до $(openssl x509 -noout -enddate -in "$PREFIX/deploy/certs/cert.pem" | cut -d = -f 2)"
+}
+
+cmd_ca_cert() { # [OUT]
+	local out=${1:-caddy-root.crt} err
+	[[ -z $(env_get MTI_TLS) ]] || die "используется сертификат корпоративного CA — корень Caddy не нужен"
+	err=$(compose cp caddy:/data/caddy/pki/authorities/local/root.crt "$out" 2>&1) ||
+		die "не удалось выгрузить корень Caddy: $err"
+	say "Корневой сертификат Caddy: $out — установите его в доверенные на машинах команды."
+	say "⚠ Он ничем не ограничен: берегите сервер и том caddy-data так же, как ключ корпоративного CA."
+}
+
+cmd_status() {
+	local last
+	say "MajesticTI $(cat "$PREFIX/VERSION" 2>/dev/null || echo '?') — https://$(env_get MTI_DOMAIN)"
+	compose ps
+	if check_https; then say "HTTPS: отвечает"; else warn "HTTPS: не отвечает — sudo majesticti logs"; fi
+	last=$(find "$PREFIX/backups" -maxdepth 1 -name 'majesticti-*.db' -printf '%TF %TR  %p\n' | sort | tail -n 1)
+	say "Последняя копия базы: ${last:-нет}"
+	systemctl list-timers majesticti-backup.timer --no-pager 2>/dev/null | sed -n '2s/^/Следующая: /p'
+}
+
+usage() {
+	cat <<'EOF'
+majesticti — управление порталом MajesticTI на сервере (команды — через sudo).
+
+  status                       контейнеры, HTTPS, резервные копии
+  logs [-f] [majesticti|caddy] журналы (ключи в них маскируются)
+  user add ИМЯ [--admin] [--generate]
+  user list | passwd ИМЯ [--generate] | disable ИМЯ | enable ИМЯ
+                               учётки команды
+  restart                      применить изменения в /opt/majesticti/.env
+  start | stop                 запустить / остановить портал
+  backup                       копия базы в /opt/majesticti/backups (сама делается каждую ночь)
+  restore [--yes] ФАЙЛ         восстановить базу из копии (текущая сохраняется)
+  update АРХИВ.tar.gz          обновить из нового архива (сначала — копия базы)
+  cert СЕРТ.pem КЛЮЧ.pem       поставить или заменить сертификат корпоративного CA
+  ca-cert [ФАЙЛ]               выгрузить корень встроенного CA Caddy для машин команды
+  compose …                    любая команда docker compose в /opt/majesticti
+  version                      установленная версия
+EOF
+}
+
+main() {
+	local cmd=${1:-help} tty=-T
+	(($#)) && shift
+	case $cmd in
+	_install) cmd_install "$@" ;;
+	help | -h | --help) usage ;;
+	version | --version) cat "$PREFIX/VERSION" 2>/dev/null || die "MajesticTI не установлен" ;;
+	*)
+		need_root majesticti "$cmd" "$@"
+		[[ $cmd == update ]] || require_installed
+		case $cmd in
+		status) cmd_status ;;
+		logs) compose logs --tail 200 "$@" ;;
+		user)
+			[[ -t 0 && -t 1 ]] && tty=""
+			compose exec $tty majesticti mti user "$@"
+			;;
+		restart) compose up -d --force-recreate --wait --wait-timeout 300 ;;
+		start) compose up -d --wait --wait-timeout 300 ;;
+		stop) compose stop ;;
+		backup) cmd_backup ;;
+		restore) cmd_restore "$@" ;;
+		update) cmd_update "$@" ;;
+		cert) cmd_cert "$@" ;;
+		ca-cert) cmd_ca_cert "$@" ;;
+		compose) compose "$@" ;;
+		*) die "неизвестная команда $cmd — majesticti help" ;;
+		esac
+		;;
+	esac
+}
+
+# One line: bash has read `exit` before main runs, whatever happens to this file meanwhile.
+main "$@"; exit

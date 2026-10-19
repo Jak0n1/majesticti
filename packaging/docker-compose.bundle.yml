@@ -1,0 +1,12 @@
+# Offline server bundle (packaging/build.sh): run the images loaded from the archive and
+# never build or pull — the server needs neither Docker Hub nor PyPI nor GitHub.
+# Used on top of docker-compose.yml and docker-compose.server.yml (COMPOSE_FILE in .env).
+
+services:
+  majesticti:
+    image: majesticti:@VERSION@
+    build: !reset null
+    pull_policy: never
+
+  caddy:
+    pull_policy: never

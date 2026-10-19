@@ -45,8 +45,13 @@ def test_every_user_command_is_documented(capsys: pytest.CaptureFixture[str]) ->
     commands = re.search(r"\{([a-z,]+)\}", capsys.readouterr().out)
     assert commands is not None
     text = read("docs/deploy.md") + read("README.md")
-    missing = [c for c in commands.group(1).split(",") if f"mti user {c}" not in text]
-    assert missing == [], f"deploy docs do not show `mti user {missing}`"
+    # On the server the bundle's `majesticti user …` runs `mti user …` in the container.
+    missing = [
+        c
+        for c in commands.group(1).split(",")
+        if f"mti user {c}" not in text and f"majesticti user {c}" not in text
+    ]
+    assert missing == [], f"deploy docs do not show `majesticti user {missing}`"
 
 
 def test_every_source_is_documented() -> None:

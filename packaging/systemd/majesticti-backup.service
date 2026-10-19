@@ -1,0 +1,9 @@
+[Unit]
+Description=MajesticTI database backup
+Documentation=file:///opt/majesticti/README.txt
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/majesticti backup

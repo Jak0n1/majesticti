@@ -1,0 +1,123 @@
+name: Server bundle
+
+# The offline archive for Ubuntu 24.04 (packaging/): built, installed on a clean Ubuntu 24.04
+# runner with Docker Hub, PyPI and GitHub blocked, exercised, and attached to the release on a tag.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # gh release upload on a tag
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Shellcheck
+        run: shellcheck -x packaging/majesticti packaging/install.sh packaging/build.sh
+
+      - name: Build
+        run: |
+          packaging/build.sh amd64
+          echo "NAME=$(basename dist/*.tar.gz .tar.gz)" >> "$GITHUB_ENV"
+          echo "VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)" >> "$GITHUB_ENV"
+
+      # The server has only what is in the archive: no cached images, no registries.
+      - name: Offline server
+        run: |
+          docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^(majesticti|caddy):' \
+            | xargs docker image rm
+          printf '0.0.0.0 %s\n' registry-1.docker.io auth.docker.io index.docker.io \
+            production.cloudflare.docker.com pypi.org files.pythonhosted.org github.com ghcr.io \
+            | sudo tee -a /etc/hosts
+
+      - name: Install (unattended)
+        run: |
+          cd /tmp && tar -xzf "$GITHUB_WORKSPACE/dist/$NAME.tar.gz"
+          printf '%s\n' MTI_DOMAIN=ti.test 'MTI_OTX_KEY=otx-$literal' ADMIN_USER=boss MTI_HISTORY_DAYS=30 > mti.conf
+          sudo "./$NAME/install.sh" --config mti.conf | tee install.log
+          pass=$(sed -n 's/^Пароль: *//p' install.log)
+          test -n "$pass" && echo "PASS=$pass" >> "$GITHUB_ENV"
+
+      - name: Installed server
+        run: |
+          C="curl -sk --resolve ti.test:443:127.0.0.1"
+          test "$(sudo stat -c '%a %U' /opt/majesticti/.env)" = "600 root"
+          test "$(sudo stat -c '%a' /opt/majesticti/backups)" = "700"
+          test "$(majesticti version)" = "$VERSION"
+          # the key reaches the app literally ($ is not interpolated), extra settings too
+          test "$(docker exec majesticti-majesticti-1 printenv MTI_OTX_KEY)" = 'otx-$literal'
+          test "$(docker exec majesticti-majesticti-1 printenv MTI_HISTORY_DAYS)" = "30"
+          # only Caddy is reachable; http → https; login over https gives the __Host- cookie
+          ! curl -s -m 3 http://127.0.0.1:8000/api/v1/health || exit 1
+          test "$(curl -s -o /dev/null -w '%{http_code}' --resolve ti.test:80:127.0.0.1 http://ti.test/)" = "308"
+          test "$($C -o /dev/null -w '%{http_code}' https://ti.test/api/v1/sources)" = "401"
+          $C -D headers.txt -o /dev/null -c jar.txt https://ti.test/login \
+            --data-urlencode "username=boss" --data-urlencode "password=$PASS" --data "next=/"
+          grep -i '^set-cookie: __Host-mti_session=.*secure' headers.txt
+          $C -b jar.txt https://ti.test/api/v1/sources | grep -q '"name"'
+          systemctl is-enabled majesticti-backup.timer
+          sudo majesticti status
+
+      - name: Accounts, backup, restore
+        run: |
+          sudo majesticti user add petrova --generate
+          sudo systemctl start majesticti-backup.service   # the nightly unit, run now
+          backup=$(sudo find /opt/majesticti/backups -name 'majesticti-*.db' | head -n 1)
+          test "$(sudo stat -c '%a' "$backup")" = "600"
+          sudo majesticti user disable petrova
+          sudo majesticti user list | grep '^petrova .*отключён'
+          sudo majesticti restore --yes "$backup"
+          sudo majesticti user list | grep '^petrova .*активен'
+
+      - name: Own certificate
+        run: |
+          openssl req -x509 -newkey rsa:2048 -nodes -days 60 -subj /CN=ti.test \
+            -addext subjectAltName=DNS:ti.test -keyout ok.key -out ok.crt
+          openssl req -x509 -newkey rsa:2048 -nodes -days 60 -subj /CN=other \
+            -addext subjectAltName=DNS:other.test -keyout other.key -out other.crt
+          ! sudo majesticti cert other.crt other.key || exit 1     # another name
+          ! sudo majesticti cert ok.crt other.key || exit 1        # another key
+          sudo majesticti cert ok.crt ok.key
+          test "$(sudo stat -c '%a %U' /opt/majesticti/deploy/certs/key.pem)" = "600 root"
+          # Caddy serves our certificate (verified by curl, no -k)
+          curl -fsS --cacert ok.crt --resolve ti.test:443:127.0.0.1 https://ti.test/api/v1/health
+
+      - name: Update keeps settings and data
+        run: |
+          echo 9.9.9 | sudo tee /opt/majesticti/VERSION
+          ! sudo majesticti update "dist/$NAME.tar.gz" < /dev/null || exit 1   # a downgrade needs a yes
+          echo 0.0.1 | sudo tee /opt/majesticti/VERSION
+          before=$(sudo find /opt/majesticti/backups -name '*.db' | wc -l)
+          sudo majesticti update "dist/$NAME.tar.gz" < /dev/null
+          test "$(sudo find /opt/majesticti/backups -name '*.db' | wc -l)" -gt "$before"  # backed up first
+          sudo majesticti user list | grep -q '^petrova'
+          sudo grep -q "^MTI_TLS='/certs/cert.pem /certs/key.pem'" /opt/majesticti/.env
+          curl -fsS --cacert ok.crt --resolve ti.test:443:127.0.0.1 https://ti.test/api/v1/health
+
+      - name: Logs
+        if: failure()
+        run: sudo majesticti logs || true
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.NAME }}
+          path: dist/${{ env.NAME }}.tar.gz*
+          retention-days: 14
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=${GITHUB_REF_NAME}
+          gh release view "$tag" > /dev/null 2>&1 ||
+            gh release create "$tag" --draft --verify-tag --title "MajesticTI ${tag#v}" --notes "Черновик: описание — в CHANGELOG.md"
+          gh release upload "$tag" "dist/$NAME.tar.gz" "dist/$NAME.tar.gz.sha256" --clobber

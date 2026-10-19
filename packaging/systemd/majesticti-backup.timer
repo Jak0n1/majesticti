@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily MajesticTI database backup
+
+[Timer]
+OnCalendar=*-*-* 03:30
+RandomizedDelaySec=15m
+# A server that was off at 03:30 makes the copy as soon as it boots.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
