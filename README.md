@@ -1,40 +1,92 @@
+<div align="center">
+
 # MajesticTI
 
-**Портал «одного окна» для проверки индикаторов компрометации.** Вставьте IP, домен, URL, хэш или целый
-фрагмент лога, письма, отчёта — MajesticTI извлечёт индикаторы, параллельно проверит их по источникам
-threat intelligence и покажет сводный вердикт и ответ каждого источника в одном окне, без десятка вкладок.
+**Портал «одного окна» для проверки индикаторов компрометации**
+
+Вставьте IP, домен, URL, хэш или целый фрагмент лога, письма, отчёта — MajesticTI извлечёт индикаторы,
+параллельно проверит их по источникам threat intelligence и покажет сводный вердикт и ответ каждого
+источника в одном окне, без десятка вкладок.
+
+![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![Docker](https://img.shields.io/badge/docker-ready-2496ED?logo=docker&logoColor=white)
+![Ubuntu 24.04](https://img.shields.io/badge/Ubuntu_24.04-%D0%BE%D1%84%D0%BB%D0%B0%D0%B9%D0%BD--%D0%B0%D1%80%D1%85%D0%B8%D0%B2-E95420?logo=ubuntu&logoColor=white)
+![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
+
+[Возможности](#возможности) · [Источники](#источники) · [Быстрый старт](#быстрый-старт-docker) ·
+[Сервер для команды](#сервер-для-команды) · [Документация](#документация) · [English](#english)
+
+</div>
+
+---
 
 Self-hosted, open-source, свои ключи. Источники подобраны так, чтобы работать **из РФ** без оплаты.
 
-> 🚧 Версия 0.2: обкатывается командой, ранняя разработка. Спецификация — [`TZ.md`](TZ.md).
+> [!NOTE]
+> Версия 0.3: обкатывается командой, ранняя разработка. Спецификация — [`TZ.md`](TZ.md),
+> изменения — [`CHANGELOG.md`](CHANGELOG.md).
 
-*English summary is [below](#english).*
+## Как это работает
+
+```mermaid
+flowchart LR
+    A["Текст, лог, письмо<br/>или список IOC"] --> B["Извлечение<br/>IP · домены · URL · хэши<br/>(в т.ч. hxxp и [.])"]
+    B --> C{"Параллельный<br/>опрос источников"}
+    C --> D1["abuse.ch"]
+    C --> D2["Kaspersky OpenTIP"]
+    C --> D3["AlienVault OTX"]
+    C --> D4["crt.sh · RDAP/WHOIS<br/>Shodan InternetDB"]
+    C --> D5["Свои отчёты"]
+    D1 & D2 & D3 & D4 & D5 --> E["Вердикт<br/>вредоносный · неизвестно · чистый"]
+    E --> F["Интерфейс · REST API<br/>CSV · JSON · Markdown"]
+```
 
 ## Возможности
 
-- **Одно поле ввода.** Индикатор, список или свободный текст до 1 МБ. Понимает обезвреженные записи
+- 🔎 **Одно поле ввода.** Индикатор, список или свободный текст до 1 МБ. Понимает обезвреженные записи
   (`hxxp://evil[.]ru`, `1.2.3[.]4`, `evil(.)com`), IDN-домены, отсеивает частные адреса и служебные домены.
-- **Источники:** URLhaus, MalwareBazaar, ThreatFox (abuse.ch), Kaspersky OpenTIP, AlienVault OTX,
-  crt.sh, RDAP/WHOIS (в том числе .ru, .su, .рф), Shodan InternetDB (порты, ПО, CVE). Опрашиваются параллельно, результаты появляются по мере готовности.
-- **Честный вердикт:** вредоносный / неизвестно / чистый. «Не найден» — это «неизвестно», а не «чисто»;
-  чистым объект делает только ваш allowlist. Подсветка подозрительных сигналов и противоречий источников.
-  Подробно — [`docs/verdict.md`](docs/verdict.md).
-- **Для расследований:** метки дел, история, «встречался ранее», экспорт в CSV (сразу открывается в Excel),
+- ⚡ **Параллельный опрос** с таймаутами, кэшем и учётом дневных квот; результаты появляются по мере
+  готовности. Сбоящий источник пропускается на 5 минут, чтобы не тормозить проверку.
+- ⚖️ **Честный вердикт:** вредоносный / неизвестно / чистый. «Не найден» — это «неизвестно», а не «чисто»;
+  чистым объект делает только ваш allowlist. Подсветка подозрительных сигналов и противоречий источников —
+  подробно в [`docs/verdict.md`](docs/verdict.md).
+- 🗂️ **Для расследований:** метки дел, история, «встречался ранее», экспорт в CSV (сразу открывается в Excel),
   JSON и Markdown (для вставки в отчёт), копирование в defang-виде. Хост каждого URL проверяется отдельно:
   URL может быть неизвестен, а его домен — известный C2.
-- **Свои отчёты:** загрузите индикаторы из закрытых отчётов и прошлых инцидентов — совпадения при проверке
+- 📄 **Свои отчёты:** загрузите индикаторы из закрытых отчётов и прошлых инцидентов — совпадения при проверке
   помечаются как вредоносные со ссылкой на отчёт, даже если открытые источники молчат.
-- **Приватные проверки:** не сохраняются ни в истории, ни в кэше.
-- **REST API** для всего, что умеет интерфейс, с потоком результатов (SSE) — [`docs/api.md`](docs/api.md).
-- **Работает в изолированной сети:** интерфейс ничего не загружает из интернета; наружу уходят только запросы к источникам.
+- 🕶️ **Приватные проверки** не попадают ни в историю, ни в кэш: результат живёт в памяти один час.
+- 🔌 **REST API** для всего, что умеет интерфейс, с потоком результатов (SSE) — [`docs/api.md`](docs/api.md).
+- 🛡️ **Работает в изолированной сети:** интерфейс ничего не загружает из интернета; наружу уходят только
+  запросы к источникам.
+
+## Источники
+
+| Источник | Что проверяет | Ключ | Доверие |
+|---|---|:---:|:---:|
+| URLhaus (abuse.ch) | URL, домены, IPv4, хэши | `MTI_ABUSECH_KEY` | высокое |
+| MalwareBazaar (abuse.ch) | хэши MD5/SHA1/SHA256 | `MTI_ABUSECH_KEY` | высокое |
+| ThreatFox (abuse.ch) | URL, домены, IPv4, хэши | `MTI_ABUSECH_KEY` | высокое |
+| Kaspersky OpenTIP | URL, домены, IPv4, хэши | `MTI_OPENTIP_KEY` | высокое |
+| AlienVault OTX | URL, домены, IPv4/IPv6, хэши | `MTI_OTX_KEY` | среднее |
+| crt.sh | домены (сертификаты, поддомены) | — | низкое |
+| RDAP / WHOIS | домены (в том числе .ru, .su, .рф), IP | — | низкое |
+| Shodan InternetDB | IPv4: порты, ПО, CVE | — | низкое |
+| Свои отчёты | всё, что загружено из ваших отчётов | — | ваше |
+
+Только пассивные запросы: портал не заходит на проверяемые адреса и ничего не скачивает. Как доверие
+источника влияет на вердикт — [`docs/verdict.md`](docs/verdict.md); особенности каждого источника —
+[`docs/sources.md`](docs/sources.md).
 
 ## Быстрый старт (Docker)
 
-Нужны Docker с Compose v2 (Docker Desktop, OrbStack, Colima или Docker Engine).
+Для одного аналитика на своей машине. Нужны Docker с Compose v2 (Docker Desktop, OrbStack, Colima или
+Docker Engine).
 
 ```bash
 git clone https://github.com/Jak0n1/majesticti.git && cd majesticti
-cp .env.example .env        # впишите свои ключи (см. ниже); без ключей работают crt.sh и RDAP/WHOIS
+cp .env.example .env        # впишите свои ключи (см. ниже); без ключей работают crt.sh, RDAP/WHOIS и Shodan InternetDB
 docker compose up -d        # первая сборка — несколько минут
 ```
 
@@ -46,18 +98,22 @@ docker compose exec majesticti mti user add <имя> --admin
 
 Вставьте индикаторы и нажмите <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.
 
-- Данные (история, кэш) — в томе `majesticti-data`, переживают перезапуск и обновление.
+- Данные (история, кэш, учётки) — в томе `majesticti-data`, переживают перезапуск и обновление.
 - Обновление: `git pull && docker compose up -d --build`.
 - После изменения `.env`: `docker compose up -d` (контейнер пересоздастся с новыми ключами).
 - Логи: `docker compose logs -f`.
 
-**Docker Hub недоступен?** Возьмите базовый образ из зеркала — раскомментируйте `PYTHON_IMAGE` в
-`docker-compose.yml` или соберите так:
+<details>
+<summary><b>Docker Hub недоступен?</b></summary>
+
+Возьмите базовый образ из зеркала — раскомментируйте `PYTHON_IMAGE` в `docker-compose.yml` или соберите так:
 
 ```bash
 docker compose build --build-arg PYTHON_IMAGE=mirror.gcr.io/library/python:3.12-slim-bookworm
 docker compose up -d
 ```
+
+</details>
 
 ## Сервер для команды
 
@@ -79,12 +135,12 @@ sudo majesticti status                        # контейнеры, HTTPS, р�
 sudo majesticti update majesticti-<новая версия>-ubuntu24.04-amd64.tar.gz
 ```
 
-Сменить свой пароль и выпустить API-токен для скриптов каждый может сам на странице «Профиль». Подробно —
-сертификаты, сетевой доступ, обновление, копии, неполадки и запуск на других дистрибутивах — в
-[`docs/deploy.md`](docs/deploy.md).
+Сменить свой пароль и выпустить API-токен для скриптов каждый может сам на странице «Профиль». В истории и в
+делах видно, кто запускал проверку; сохранённые проверки видит вся команда. После 5 неверных паролей вход в
+учётку блокируется на 15 минут.
 
-В истории и в делах видно, кто запускал проверку. Сохранённые проверки видит вся команда, приватные — только
-автор. После 5 неверных паролей вход в учётку блокируется на 15 минут.
+Подробно — сертификаты, сетевой доступ и прокси, обновление, копии, неполадки и запуск на других
+дистрибутивах — в [`docs/deploy.md`](docs/deploy.md).
 
 ## Без Docker
 
@@ -97,11 +153,12 @@ uv run mti user add <имя> --admin   # вход нужен по умолчан
 uv run mti serve                    # http://127.0.0.1:8000
 ```
 
-База SQLite создаётся в `./data/`, миграции применяются при старте.
+База SQLite создаётся в `./data/`, миграции применяются при старте. `mti serve` запускайте из каталога с
+`.env` — настройки читаются из текущего каталога.
 
 ## Ключи источников
 
-Каждый пользователь использует **свои** ключи; они хранятся только в `.env` и нигде не показываются.
+Ключи свои: они хранятся только в `.env` и нигде не показываются (в логах маскируются).
 
 | Переменная | Источник | Где взять |
 |---|---|---|
@@ -109,13 +166,15 @@ uv run mti serve                    # http://127.0.0.1:8000
 | `MTI_OPENTIP_KEY` | Kaspersky OpenTIP | https://opentip.kaspersky.com/ → API → токен |
 | `MTI_OTX_KEY` | AlienVault OTX | https://otx.alienvault.com/ → Settings → OTX Key |
 
-crt.sh и RDAP/WHOIS работают без ключей. Источник без ключа просто не опрашивается. Какие ключи
-подхватились — страница **«Источники»** в интерфейсе. Подробности и особенности источников —
-[`docs/sources.md`](docs/sources.md).
+crt.sh, RDAP/WHOIS и Shodan InternetDB работают без ключей. Источник без ключа просто не опрашивается.
+Какие ключи подхватились — страница **«Источники»** в интерфейсе.
 
 ## Настройки
 
 Все параметры — переменные окружения с префиксом `MTI_` (или строки в `.env`). Полный шаблон — `.env.example`.
+
+<details>
+<summary><b>Все настройки</b></summary>
 
 | Переменная | По умолчанию | Смысл |
 |---|---|---|
@@ -136,7 +195,9 @@ crt.sh и RDAP/WHOIS работают без ключей. Источник бе
 | `MTI_AUTH_ENABLED` | `true` | вход по учёткам; `false` — только для одного аналитика на localhost |
 | `MTI_SESSION_HOURS` | `12` | выход после стольких часов бездействия |
 | `MTI_API_DOCS` | `false` | интерактивная документация API на `/docs` (грузит скрипты с CDN) |
-| `MTI_DOMAIN` / `MTI_TLS` | — | имя и сертификат портала для `docker-compose.server.yml` |
+| `MTI_DOMAIN` / `MTI_TLS` | — | имя и сертификат портала за Caddy (`docker-compose.server.yml`); на сервере из архива их задаёт установщик |
+
+</details>
 
 ## Безопасность и приватность
 
@@ -145,12 +206,13 @@ crt.sh и RDAP/WHOIS работают без ключей. Источник бе
   проверку и выключайте лишние источники. Текст, который вы вставили, не сохраняется — только найденные индикаторы.
 - **Только пассивные проверки.** Портал не заходит на проверяемые адреса, ничего не скачивает и не
   отправляет файлы в песочницы.
-- **Сеть и доступ.** По умолчанию сервер доступен только с этой машины. Для команды — `docker-compose.server.yml`:
-  HTTPS через Caddy, личные учётки, пароли хранятся в виде хэша scrypt, сессии и API-токены — в виде SHA-256.
-- **На сервере:** установщик сам закрывает `.env` с ключами источников (`600`, `root`) и публикует только
+- **Сеть и доступ.** По умолчанию сервер доступен только с этой машины. Для команды — сервер из
+  офлайн-архива: HTTPS через Caddy, личные учётки, пароли хранятся в виде хэша scrypt, сессии и API-токены —
+  в виде SHA-256.
+- **На сервере** установщик сам закрывает `.env` с ключами источников (`600`, `root`) и публикует только
   Caddy. Доступ к Docker — только у администратора (`docker inspect` показывает переменные окружения); лучше
-  сертификат корпоративного CA, чем встроенный CA Caddy (см. `docs/deploy.md`).
-- Интерфейс защищён строгим CSP без внешних доменов, проверкой `Origin` для изменяющих запросов,
+  сертификат корпоративного CA, чем встроенный CA Caddy (см. [`docs/deploy.md`](docs/deploy.md)).
+- **Интерфейс** защищён строгим CSP без внешних доменов, проверкой `Origin` для изменяющих запросов,
   выводом данных источников только как текста. Контейнер работает от непривилегированного пользователя
   с read-only файловой системой.
 
@@ -158,14 +220,14 @@ crt.sh и RDAP/WHOIS работают без ключей. Источник бе
 
 | | |
 |---|---|
-| [`docs/deploy.md`](docs/deploy.md) | **развёртывание на сервере для команды** (Ubuntu 24.04, офлайн-архив): установка, сертификат, учётки, обновление, резервные копии, неполадки |
-| [`docs/sources.md`](docs/sources.md) | источники, ключи, как ответы превращаются в вердикты, особенности |
-| [`docs/verdict.md`](docs/verdict.md) | логика вердикта, сигналы, противоречия, allowlist, примеры |
-| [`docs/api.md`](docs/api.md) | REST API и поток результатов; интерактивно — `/docs` при `MTI_API_DOCS=true` |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | разработка, шаблон нового источника, чек-лист PR |
-| [`docs/acceptance.md`](docs/acceptance.md) | приёмка MVP: критерии ТЗ, ретро-тест на 50 IOC |
-| [`CHANGELOG.md`](CHANGELOG.md) | изменения по версиям |
-| [`TZ.md`](TZ.md) | техническое задание |
+| 🚀 [`docs/deploy.md`](docs/deploy.md) | **развёртывание на сервере для команды** (Ubuntu 24.04, офлайн-архив): установка, сертификат, прокси, учётки, обновление, резервные копии, неполадки |
+| 🧭 [`docs/sources.md`](docs/sources.md) | источники, ключи, как ответы превращаются в вердикты, особенности |
+| ⚖️ [`docs/verdict.md`](docs/verdict.md) | логика вердикта, сигналы, противоречия, allowlist, примеры |
+| 🔌 [`docs/api.md`](docs/api.md) | REST API и поток результатов; интерактивно — `/docs` при `MTI_API_DOCS=true` |
+| 🛠️ [`CONTRIBUTING.md`](CONTRIBUTING.md) | разработка, шаблон нового источника, сборка архива, чек-лист PR |
+| ✅ [`docs/acceptance.md`](docs/acceptance.md) | приёмка MVP: критерии ТЗ, ретро-тест на 50 IOC |
+| 📝 [`CHANGELOG.md`](CHANGELOG.md) | изменения по версиям |
+| 📋 [`TZ.md`](TZ.md) | техническое задание |
 
 ## Участие
 
@@ -178,19 +240,20 @@ crt.sh и RDAP/WHOIS работают без ключей. Источник бе
 or a chunk of a log, email or report: it extracts IPs, domains, URLs and hashes (including defanged ones),
 queries threat-intelligence sources in parallel and shows an aggregate verdict next to every source's own answer.
 
-- Sources: URLhaus, MalwareBazaar, ThreatFox (abuse.ch), Kaspersky OpenTIP, AlienVault OTX, crt.sh,
-  RDAP/WHOIS, Shodan InternetDB — chosen to work from Russia without payment. Bring your own API keys.
-- Three-state verdict: *malicious* (a high-trust source says so) / *unknown* (default — "not found" is never
+- **Sources:** URLhaus, MalwareBazaar, ThreatFox (abuse.ch), Kaspersky OpenTIP, AlienVault OTX, crt.sh,
+  RDAP/WHOIS, Shodan InternetDB and your own reports — chosen to work from Russia without payment. Bring your
+  own API keys.
+- **Three-state verdict:** *malicious* (a high-trust source says so) / *unknown* (default — "not found" is never
   "clean") / *benign* (only via your own allowlist). No averaged score.
-- Case tags, history, private checks, CSV/JSON export, REST API with SSE streaming, offline-friendly UI.
+- Case tags, history, private checks, CSV/JSON/Markdown export, REST API with SSE streaming, offline-friendly UI.
 
 ```bash
 cp .env.example .env && docker compose up -d   # → http://127.0.0.1:8000
 docker compose exec majesticti mti user add <name> --admin
 ```
 
-Team server with HTTPS: an offline bundle for Ubuntu 24.04 with a one-command installer (`sudo ./install.sh`) —
-[`docs/deploy.md`](docs/deploy.md).
+**Team server** with HTTPS: an offline bundle for Ubuntu 24.04 with a one-command installer
+(`sudo ./install.sh`) — [`docs/deploy.md`](docs/deploy.md).
 
 The UI and docs are in Russian; the code and API are in English.
 
