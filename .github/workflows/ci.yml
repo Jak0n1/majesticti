@@ -90,7 +90,7 @@ jobs:
           test "$($C -o /dev/null -w '%{http_code} %{redirect_url}' https://ti.test/)" \
             = "303 https://ti.test/login?next=/"
           # the app port is no longer published: only Caddy is reachable
-          ! curl -s -m 3 http://127.0.0.1:8000/api/v1/health
+          ! curl -s -m 3 http://127.0.0.1:8000/api/v1/health || exit 1
           # http → https
           test "$(curl -s -o /dev/null -w '%{http_code}' --resolve ti.test:80:127.0.0.1 http://ti.test/)" = "308"
           # login; a Secure cookie proves the app sees https through the proxy
@@ -110,7 +110,7 @@ jobs:
             --data-binary @- || true)  # the connection may close mid-upload; the code decides
           test "$code" = "413" && grep -q '"detail"' big413.json
 
-      # The commands of docs/deploy.md that nothing else exercises: backup, restore, own certificate.
+      # The manual commands of docs/deploy.md ("Без архива"): backup, restore, own certificate.
       - name: Deploy guide (backup, restore, own certificate)
         env:
           MTI_DOMAIN: ti.test
