@@ -29,7 +29,7 @@ from majesticti.auth import CurrentUser
 from majesticti.connectors import discover
 from majesticti.core.extract import defang, extract
 from majesticti.core.models import Ioc, SkippedIoc, SourceResult
-from majesticti.db.repo import CheckRecord, CheckSummary
+from majesticti.db.repo import CheckRecord, CheckSummary, FeedState
 from majesticti.reports import (
     CreatedReport,
     ReportDetail,
@@ -141,6 +141,14 @@ def _check_state(ctx: AppContext, check: CheckRun | CheckRecord) -> CheckState:
     return _run_state(ctx, check) if isinstance(check, CheckRun) else _record_state(ctx, check)
 
 
+async def _with_cve_info(ctx: AppContext, state: CheckState) -> CheckState:
+    """Reference data is looked up on every read, so an old check shows today's KEV and EPSS."""
+    cves = {c for item in state.iocs for r in item.results for c in r.cves}
+    if cves:
+        state.cve_info = await ctx.reference.lookup(cves)
+    return state
+
+
 # --- endpoints ------------------------------------------------------------------------
 
 
@@ -186,7 +194,7 @@ async def start_check(body: CheckRequest, ctx: Ctx, user: User) -> CheckCreated:
 @router.get("/check/{check_id}")
 async def get_check(check: FoundCheck, ctx: Ctx) -> CheckState:
     """Current state: every answer received so far, grouped by IOC, with aggregates."""
-    return _check_state(ctx, check)
+    return await _with_cve_info(ctx, _check_state(ctx, check))
 
 
 @router.get("/check/{check_id}/stream", response_class=EventSourceResponse)
@@ -229,7 +237,7 @@ async def export_check(
     ctx: Ctx,
     fmt: Annotated[Literal["csv", "json", "md"], Query(alias="format")] = "csv",
 ) -> Response:
-    state = _check_state(ctx, check)
+    state = await _with_cve_info(ctx, _check_state(ctx, check))
     filename = f"majesticti-{state.id[:8]}.{fmt}"
     if fmt == "csv":
         content, media = to_csv(state), "text/csv; charset=utf-8"
@@ -243,6 +251,12 @@ async def export_check(
         media_type=media,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/reference")
+async def reference_feeds(ctx: Ctx) -> list[FeedState]:
+    """CVE reference data the portal has: CISA KEV and FIRST EPSS versions, where from, when."""
+    return list((await ctx.reference.feeds()).values())
 
 
 @router.get("/ioc/{value:path}")

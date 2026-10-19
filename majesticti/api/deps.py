@@ -13,7 +13,7 @@ from majesticti.api.runs import RunRegistry
 from majesticti.auth import AuthRepo, CurrentUser, LoginLimiter
 from majesticti.config import Settings
 from majesticti.connectors.base import Connector
-from majesticti.db.repo import HistoryRepo, Sessions, SqlCache, SqlQuota
+from majesticti.db.repo import HistoryRepo, ReferenceRepo, Sessions, SqlCache, SqlQuota
 from majesticti.reports import ReportRepo
 from majesticti.service import CheckService
 
@@ -41,6 +41,7 @@ class AppContext:
     auth: AuthRepo
     limiter: LoginLimiter
     reports: ReportRepo
+    reference: ReferenceRepo
 
 
 def get_ctx(request: Request) -> AppContext:

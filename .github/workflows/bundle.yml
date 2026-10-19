@@ -41,7 +41,9 @@ jobs:
       - name: Install (unattended)
         run: |
           cd /tmp && tar -xzf "$GITHUB_WORKSPACE/dist/$NAME.tar.gz"
-          printf '%s\n' MTI_DOMAIN=ti.test 'MTI_OTX_KEY=otx-$literal' ADMIN_USER=boss MTI_HISTORY_DAYS=30 > mti.conf
+          # No downloads: CVE reference data must come from the snapshot in the archive.
+          printf '%s\n' MTI_DOMAIN=ti.test 'MTI_OTX_KEY=otx-$literal' ADMIN_USER=boss MTI_HISTORY_DAYS=30 \
+            MTI_REFERENCE_UPDATE=false > mti.conf
           sudo "./$NAME/install.sh" --config mti.conf | tee install.log
           pass=$(sed -n 's/^Пароль: *//p' install.log)
           test -n "$pass" && echo "PASS=$pass" >> "$GITHUB_ENV"
@@ -63,6 +65,15 @@ jobs:
             --data-urlencode "username=boss" --data-urlencode "password=$PASS" --data "next=/"
           grep -i '^set-cookie: __Host-mti_session=.*secure' headers.txt
           $C -b jar.txt https://ti.test/api/v1/sources | grep -q '"name"'
+          # CVE reference data loaded from the bundled snapshot (in the background at startup)
+          test -s /opt/majesticti/reference/known_exploited_vulnerabilities.json
+          for _ in $(seq 30); do
+            loaded=$($C -b jar.txt https://ti.test/api/v1/reference \
+              | python3 -c 'import json,sys; print(sum(f["origin"].startswith("файл") for f in json.load(sys.stdin)))')
+            [ "$loaded" = 2 ] && break
+            sleep 2
+          done
+          test "$loaded" = 2
           systemctl is-enabled majesticti-backup.timer
           sudo majesticti status
 

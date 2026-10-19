@@ -4,9 +4,11 @@ API: GET https://otx.alienvault.com/api/v1/indicators/{section}/{value}/general,
 header X-OTX-API-KEY. Unknown indicators come back with pulse_info.count = 0 (also for
 URLs, which go percent-encoded into the path). Verified with recorded responses
 (tests/fixtures/otx/). Pulse malware families are free text typed by pulse authors, so only
-the most frequent ones become tags; the full list stays in details.
+the most frequent ones become tags; the full list stays in details. ATT&CK techniques also come
+from pulse authors: shown most frequent first, never part of the verdict.
 """
 
+import re
 from collections import Counter
 from typing import Any
 from urllib.parse import quote
@@ -14,11 +16,20 @@ from urllib.parse import quote
 import httpx
 
 from majesticti.connectors.base import ApiConnector
-from majesticti.core.models import Ioc, IocType, SourceResult, SourceVerdict, Trust
+from majesticti.core.models import (
+    AttackTechnique,
+    Ioc,
+    IocType,
+    SourceResult,
+    SourceVerdict,
+    Trust,
+)
 
 API = "https://otx.alienvault.com/api/v1/indicators"
 MAX_PULSE_NAMES = 3
 MAX_TAGS = 5
+MAX_TECHNIQUES = 20
+_TECHNIQUE_ID = re.compile(r"T\d{4}(\.\d{3})?")
 _NOISE = frozenset({"", "unknown"})
 
 _SECTIONS = {
@@ -30,6 +41,22 @@ _SECTIONS = {
     IocType.SHA256: "file",
 }
 _WEB_SECTIONS = {"IPv4": "ip", "IPv6": "ip"}
+
+
+def _techniques(pulses: list[dict[str, Any]]) -> list[AttackTechnique]:
+    names: dict[str, str] = {}
+    counts: Counter[str] = Counter()
+    for pulse in pulses:
+        for item in pulse.get("attack_ids") or []:
+            if not isinstance(item, dict):
+                continue
+            tid = str(item.get("id") or "").strip().upper()
+            if not _TECHNIQUE_ID.fullmatch(tid):
+                continue
+            counts[tid] += 1
+            names.setdefault(tid, str(item.get("name") or "").strip()[:100])
+    ordered = sorted(counts, key=lambda tid: (-counts[tid], tid))
+    return [AttackTechnique(id=tid, name=names[tid]) for tid in ordered[:MAX_TECHNIQUES]]
 
 
 def _section(ioc: Ioc) -> str:
@@ -104,6 +131,7 @@ class OtxConnector(ApiConnector):
                 summary=f"Упоминается в {count} pulse(s): {names}",
                 details=details,
                 tags=families[:MAX_TAGS] + adversaries,
+                techniques=_techniques(pulses),
                 evidence_url=evidence,
             )
         if validation:

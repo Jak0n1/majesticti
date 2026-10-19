@@ -34,6 +34,7 @@ Docker ставить заранее не обязательно: если ег�
 | `internetdb.shodan.io` :443 | Shodan InternetDB |
 | `data.iana.org` и RDAP-серверы регистратур (`rdap.*`, разные хосты) :443 | RDAP |
 | `whois.iana.org`, `whois.tcinet.ru` и другие WHOIS-серверы **TCP :43** | WHOIS для .ru/.su/.рф и зон без RDAP |
+| `www.cisa.gov`, `epss.empiricalsecurity.com` :443 | справочники CVE (CISA KEV, FIRST EPSS) раз в сутки; без доступа портал берёт их из `/opt/majesticti/reference` (раздел 7) |
 | репозиторий Ubuntu (`archive.ubuntu.com` или ваше зеркало) | только если Docker ещё не установлен |
 
 Docker Hub, PyPI и GitHub серверу не нужны: образы приложения и Caddy — внутри архива.
@@ -195,13 +196,31 @@ sudo majesticti restart
 | `MTI_HISTORY_DAYS=90` | сколько дней хранить проверки (`0` — всегда) |
 | `MTI_OPENTIP_DAILY_LIMIT=...` | если знаете дневной лимит своего токена OpenTIP |
 | `MTI_BACKUP_KEEP=14` | сколько ежедневных копий базы хранить (`0` — все) |
+| `MTI_REFERENCE_UPDATE=false` | не скачивать справочники CVE (сервер без интернета) — только файлы из `/opt/majesticti/reference` |
 
 Установщик записывает значения в одинарных кавычках (`MTI_OTX_KEY='…'`) — так `$` и `#` в ключах не
 искажаются; вписывая вручную, делайте так же.
 
 `MTI_DOMAIN` — имя портала; при смене имени нужен и новый сертификат (`majesticti cert`). `MTI_HOST`,
-`MTI_DATABASE_URL`, `MTI_ALLOWED_HOSTS`, `MTI_TRUSTED_PROXIES`, `MTI_TLS`, `COMPOSE_FILE` и
+`MTI_DATABASE_URL`, `MTI_ALLOWED_HOSTS`, `MTI_TRUSTED_PROXIES`, `MTI_TLS`, `MTI_REFERENCE_DIR`, `COMPOSE_FILE` и
 `COMPOSE_PROJECT_NAME` задают compose и установщик — их не меняйте.
+
+**Справочники CVE.** У CVE хоста (от Shodan) портал показывает, эксплуатируется ли уязвимость в атаках
+(CISA KEV) и насколько вероятна эксплуатация в ближайшие 30 дней (FIRST EPSS). Справочники лежат в базе
+портала и обновляются сами:
+
+- снимок на дату сборки приходит в архиве и кладётся в `/opt/majesticti/reference` — метрики есть сразу
+  после установки или обновления, даже без интернета;
+- с доступом наружу портал скачивает свежие справочники раз в сутки;
+- на сервер без интернета свежие справочники можно положить вручную — скачайте их на рабочей машине и
+  скопируйте в `/opt/majesticti/reference` под этими именами, портал подхватит их в течение 6 часов (или
+  сразу после `sudo majesticti restart`):
+  - `known_exploited_vulnerabilities.json` — https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
+  - `epss_scores-current.csv.gz` — https://epss.empiricalsecurity.com/epss_scores-current.csv.gz
+
+Файл заменяет загруженный справочник, только если он новее. Что загружено и откуда — страница «Источники»,
+блок «Справочники CVE», или `GET /api/v1/reference`. На сервере без интернета поставьте
+`MTI_REFERENCE_UPDATE=false`, чтобы в журнале не было предупреждений о неудачной загрузке.
 
 ## 8. Обновление
 
@@ -243,6 +262,7 @@ sudo majesticti restore /opt/majesticti/backups/majesticti-2026-10-19-033012.db
 | `/opt/majesticti/.env` | настройки и ключи источников (`600`, `root`) |
 | `/opt/majesticti/deploy/certs/` | сертификат и ключ корпоративного CA |
 | `/opt/majesticti/backups/` | резервные копии базы (`700`, `root`) |
+| `/opt/majesticti/reference/` | справочники CVE: снимок из архива или файлы, положенные вручную |
 | `/opt/majesticti/docker-compose*.yml`, `deploy/Caddyfile` | схема запуска — заменяется при обновлении, не правьте |
 | `/usr/local/bin/majesticti` | команда управления (`majesticti help`) |
 | `/etc/systemd/system/majesticti-backup.{service,timer}` | ежедневная копия базы |
@@ -277,6 +297,8 @@ sudo majesticti restore /opt/majesticti/backups/majesticti-2026-10-19-033012.db
 | «Сетевая ошибка: ConnectError» у всех источников | портал не может соединиться с источниками. Проверьте с самого сервера `curl -4 -v https://otx.alienvault.com` (шаг 1): `Connection reset by peer` сразу после `Client hello` или `Empty reply from server` — соединения режет сеть (файрвол, фильтр по списку разрешённых адресов): нужен прокси (`MTI_PROXY`) или открытые исходящие 443 и 43. Если с сервера проходит, а из портала нет — прокси, который есть у сервера (`env \| grep -i proxy`), не указан в `MTI_PROXY` |
 | В карточках источников «Сетевая ошибка» / «Таймаут» у части источников | эти хосты недоступны из вашей сети — откройте их (шаг 1) или выключите источник: `MTI_DISABLED_SOURCES='otx,crtsh'` |
 | RDAP для .ru — «Сетевая ошибка» | закрыт TCP 43 до `whois.tcinet.ru` |
+| В журнале `reference … download failed` | нет доступа к `www.cisa.gov` / `epss.empiricalsecurity.com`: метрики CVE берутся из снимка в архиве. Поставьте `MTI_REFERENCE_UPDATE=false` или откройте доступ (раздел 7) |
+| У CVE нет меток KEV и EPSS | справочники ещё не загружены — страница «Источники», блок «Справочники CVE» (раздел 7) |
 | Источник «временно недоступен» | после трёх сбоев подряд источник пропускается на 5 минут — само пройдёт |
 | «Ключ API отклонён» | ключ в `.env` неверный или отозван; после правки — `sudo majesticti restart` |
 | Скрипт получает 401 | нужен заголовок `Authorization: Bearer mti_…` (токен из «Профиля») |

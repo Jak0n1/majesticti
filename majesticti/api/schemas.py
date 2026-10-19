@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from majesticti.core.models import (
     AggregateResult,
+    CveInfo,
     Ioc,
     IocType,
     SkippedIoc,
@@ -72,6 +73,10 @@ class CheckState(BaseModel):
     skipped: list[SkippedIoc] = Field(description="known only while the check is in memory")
     from_url: dict[str, str] = Field(
         default_factory=dict, description="host → URL it was taken from (in-memory checks)"
+    )
+    cve_info: dict[str, CveInfo] = Field(
+        default_factory=dict,
+        description="CISA KEV and FIRST EPSS for the CVEs in the results (current reference data)",
     )
 
 

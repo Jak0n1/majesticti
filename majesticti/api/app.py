@@ -27,9 +27,10 @@ from majesticti.core.extract import InputTooLargeError
 from majesticti.core.http import build_client
 from majesticti.core.orchestrator import Orchestrator
 from majesticti.db.engine import make_engine, make_sessionmaker, upgrade
-from majesticti.db.repo import HistoryRepo, SqlCache, SqlQuota
+from majesticti.db.repo import HistoryRepo, ReferenceRepo, SqlCache, SqlQuota
 from majesticti.log import setup_logging
 from majesticti.maintenance import housekeeping_loop
+from majesticti.reference import reference_loop
 from majesticti.reports import ReportRepo, ReportsConnector
 from majesticti.service import CheckService
 from majesticti.web.routes import router as web_router
@@ -58,6 +59,7 @@ def create_app(
             Allowlist.from_yaml(settings.allowlist_path) if settings.allowlist_path else None
         )
         reports = ReportRepo(sessions)
+        reference = ReferenceRepo(sessions)
         built = list(connectors) if connectors is not None else build_connectors(settings)
         if with_reports and "reports" not in settings.disabled_sources:
             built.append(ReportsConnector(reports))
@@ -90,15 +92,27 @@ def create_app(
                     auth=AuthRepo(sessions, session_ttl=timedelta(hours=settings.session_hours)),
                     limiter=LoginLimiter(),
                     reports=reports,
+                    reference=reference,
                 )
-                cleanup = asyncio.create_task(
-                    housekeeping_loop(history, cache, history_days=settings.history_days)
-                )
+                background = [
+                    asyncio.create_task(
+                        housekeeping_loop(history, cache, history_days=settings.history_days)
+                    ),
+                    asyncio.create_task(
+                        reference_loop(
+                            reference,
+                            client,
+                            directory=settings.reference_dir,
+                            download=settings.reference_update,
+                        )
+                    ),
+                ]
                 try:
                     yield
                 finally:
-                    cleanup.cancel()
-                    await asyncio.gather(cleanup, return_exceptions=True)
+                    for task in background:
+                        task.cancel()
+                    await asyncio.gather(*background, return_exceptions=True)
                     await registry.aclose()  # before the HTTP client closes
         finally:
             await engine.dispose()

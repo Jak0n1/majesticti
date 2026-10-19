@@ -13,6 +13,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     Dialect,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -198,3 +199,38 @@ class QuotaUsage(Base):
     source: Mapped[str] = mapped_column(String(50), primary_key=True)
     day: Mapped[date] = mapped_column(Date, primary_key=True)
     used: Mapped[int] = mapped_column(Integer, default=0)
+
+
+# --- Reference data (majesticti/reference.py): replaced as a whole by newer feed versions ---------
+
+
+class KevEntry(Base):
+    """CISA Known Exploited Vulnerabilities: CVEs exploited in the wild."""
+
+    __tablename__ = "cve_kev"
+
+    cve: Mapped[str] = mapped_column(String(32), primary_key=True)
+    date_added: Mapped[date | None] = mapped_column(Date)
+    ransomware: Mapped[bool] = mapped_column(Boolean, default=False)
+    name: Mapped[str | None] = mapped_column(Text)
+
+
+class EpssScore(Base):
+    """FIRST EPSS: probability that a CVE is exploited in the next 30 days."""
+
+    __tablename__ = "cve_epss"
+
+    cve: Mapped[str] = mapped_column(String(32), primary_key=True)
+    epss: Mapped[float] = mapped_column(Float)
+    percentile: Mapped[float] = mapped_column(Float)
+
+
+class ReferenceFeed(Base):
+    __tablename__ = "reference_feeds"
+
+    name: Mapped[str] = mapped_column(String(16), primary_key=True)  # kev | epss
+    version: Mapped[str] = mapped_column(String(40))  # the feed's own ISO date: ordered as text
+    rows: Mapped[int] = mapped_column(Integer)
+    origin: Mapped[str] = mapped_column(String(200))  # "скачан", "файл …"
+    loaded_at: Mapped[datetime]
+    checked_at: Mapped[datetime]  # last successful download attempt, newer or not

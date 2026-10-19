@@ -69,6 +69,12 @@ class Connector(ABC):
         url = fields.get("evidence_url")
         if url is not None and not _safe_evidence_url(str(url)):
             fields["evidence_url"] = None
+        # Sandbox report links are relayed third-party data too, and always external.
+        for report in fields.get("sandboxes") or []:
+            if report.url is not None and not report.url.strip().lower().startswith(
+                ("https://", "http://")
+            ):
+                report.url = None
         return SourceResult(
             source=self.name,
             ioc=ioc,

@@ -19,12 +19,15 @@ services:
       # These override MTI_HOST / MTI_DATABASE_URL from .env.
       MTI_HOST: 0.0.0.0
       MTI_DATABASE_URL: sqlite+aiosqlite:////app/data/majesticti.db
+      # CVE reference data (CISA KEV, FIRST EPSS): files in ./reference are loaded when newer.
+      MTI_REFERENCE_DIR: /app/reference
       # Your allowlist (TZ F-VD-8): uncomment together with the volume below.
       # MTI_ALLOWLIST_PATH: /app/allowlist.yaml
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - majesticti-data:/app/data
+      - ./reference:/app/reference:ro
       # - ./allowlist.yaml:/app/allowlist.yaml:ro
     restart: unless-stopped
     read_only: true

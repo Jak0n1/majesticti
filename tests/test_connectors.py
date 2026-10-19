@@ -15,7 +15,7 @@ import respx
 from majesticti.connectors import rdap as rdap_module
 from majesticti.connectors.base import ApiConnector
 from majesticti.connectors.crtsh import CrtShConnector
-from majesticti.connectors.malwarebazaar import MalwareBazaarConnector
+from majesticti.connectors.malwarebazaar import MalwareBazaarConnector, _sandboxes
 from majesticti.connectors.opentip import OpenTipConnector
 from majesticti.connectors.otx import OtxConnector
 from majesticti.connectors.rdap import RdapConnector, parse_whois
@@ -364,6 +364,82 @@ async def test_malwarebazaar(client: httpx.AsyncClient) -> None:
     assert illegal.verdict is SourceVerdict.ERROR
 
 
+def _sandbox_table(result: Any) -> dict[str, tuple[str, str | None]]:
+    return {r.service: (r.verdict.value, r.label) for r in result.sandboxes}
+
+
+def test_malwarebazaar_sandboxes() -> None:
+    """vendor_intel, recorded: every vendor in its own shape, read by meaning."""
+    c = MalwareBazaarConnector(api_key=KEY)
+    data = load("malwarebazaar", "sha256_sandboxes")
+    formbook = c.parse(ioc(data["data"][0]["sha256_hash"], IocType.SHA256), data)
+    table = _sandbox_table(formbook)
+    assert table["ANY.RUN"] == ("malicious", "Malicious activity")
+    assert table["Triage"] == ("malicious", "10/10")  # a score, no verdict word
+    assert table["ReversingLabs"] == ("malicious", "MALICIOUS, 18 из 36 движков")
+    assert table["vxCube"] == ("malicious", "malware2 (100%)")
+    assert table["Spamhaus HBL"] == ("suspicious", "suspicious")
+    assert table["CAPE"] == ("unrated", None)  # only a report link
+    # Most severe first, then by name; families and links kept.
+    assert [r.verdict.value for r in formbook.sandboxes][:6] == ["malicious"] * 6
+    triage = next(r for r in formbook.sandboxes if r.service == "Triage")
+    assert (
+        triage.family == "formbook" and triage.url == "https://tria.ge/reports/261019-qagblafg84/"
+    )
+    assert formbook.verdict is SourceVerdict.MALICIOUS  # sandboxes never change the verdict
+
+    # A signed sample MalwareBazaar lists as ValleyRAT, most sandboxes call clean: shown as is.
+    data = load("malwarebazaar", "sha256_valleyrat")
+    valley = _sandbox_table(c.parse(ioc(data["data"][0]["sha256_hash"], IocType.SHA256), data))
+    assert valley["Intezer"] == ("benign", "trusted")
+    assert valley["ReversingLabs"] == ("benign", "KNOWN, 0 из 36 движков")
+    assert valley["vxCube"] == ("benign", "clean1 (0%)")
+    assert valley["Triage"] == ("unrated", "1/10")  # a low score is not a "clean" verdict
+
+
+def test_malwarebazaar_sandbox_shapes() -> None:
+    reports = _sandboxes(
+        {
+            "ReversingLabs": {"status": "UNKNOWN", "scanner_count": "5", "scanner_match": "0"},
+            "ANY.RUN": [
+                {"verdict": "No threats detected", "analysis_url": "https://app.any.run/a"},
+                {"verdict": "Malicious activity", "analysis_url": "https://app.any.run/b"},
+            ],
+            "Empty": {"detection": None, "link": None},
+            "Odd": "not a dict",
+            "New_Vendor": {"verdict": "LIKELY_MALICIOUS", "report_link": "javascript:alert(1)"},
+        }
+    )
+    table = {r.service: r for r in reports}
+    assert set(table) == {"ReversingLabs", "ANY.RUN", "New Vendor"}  # empty and odd dropped
+    assert table["ReversingLabs"].verdict is SourceVerdict.UNRATED  # "unknown" is not "known"
+    # Several analyses: the most severe one speaks for the service.
+    assert table["ANY.RUN"].verdict is SourceVerdict.MALICIOUS
+    assert table["ANY.RUN"].url == "https://app.any.run/b"
+    assert table["ANY.RUN"].label == "Malicious activity (анализов: 2)"
+    assert table["New Vendor"].verdict is SourceVerdict.MALICIOUS
+    assert _sandboxes(None) == [] and _sandboxes(["x"]) == []
+
+
+def test_sandbox_links_are_external_only() -> None:
+    c = MalwareBazaarConnector(api_key=KEY)
+    data = {
+        "query_status": "ok",
+        "data": [
+            {
+                "sha256_hash": SHA,
+                "vendor_intel": {
+                    "A": {"verdict": "malicious", "link": "javascript:alert(1)"},
+                    "B": {"verdict": "malicious", "link": "/reports/1"},
+                    "C": {"verdict": "malicious", "link": "HTTPS://ok.example/r"},
+                },
+            }
+        ],
+    }
+    links = {r.service: r.url for r in c.parse(ioc(SHA, IocType.SHA256), data).sandboxes}
+    assert links == {"A": None, "B": None, "C": "HTTPS://ok.example/r"}
+
+
 # --- ThreatFox (recorded + one synthetic file for matching rules) ----------------------------
 
 
@@ -535,6 +611,12 @@ def test_otx_recorded() -> None:
     assert len(eicar.tags) <= 5 + len(eicar.details["adversaries"])
     assert "" not in eicar.tags and "Unknown" not in eicar.details["adversaries"]
     assert eicar.evidence_url == f"https://otx.alienvault.com/indicator/file/{EICAR}"
+    # ATT&CK techniques from pulse authors (trimmed fixture: one pulse lists three).
+    assert [(t.id, t.name) for t in eicar.techniques] == [
+        ("T1027", "Obfuscated Files or Information"),
+        ("T1056", "Input Capture"),
+        ("T1090", "Proxy"),
+    ]
     for name, value, kind in [
         ("domain_whitelisted", "google.com", IocType.DOMAIN),
         ("ip_whitelisted", "8.8.8.8", IocType.IPV4),
@@ -549,6 +631,24 @@ def test_otx_recorded() -> None:
     ]:
         assert c.parse(ioc(value, kind), load("otx", name)).verdict is SourceVerdict.NOT_FOUND
     assert c.parse(ioc("x.ru", IocType.DOMAIN), None).verdict is SourceVerdict.NOT_FOUND
+
+
+def test_otx_techniques_most_frequent_first() -> None:
+    def pulse(*ids: str) -> dict[str, Any]:
+        return {"name": "p", "attack_ids": [{"id": i, "name": f"name {i}"} for i in ids]}
+
+    data = {
+        "pulse_info": {
+            "count": 3,
+            "pulses": [
+                pulse("T1059.001", "T1105"),
+                pulse("t1105", "T1105 ", "garbage", "T12"),  # case, spaces, junk ids
+                {"name": "q", "attack_ids": ["T1000", None]},
+            ],
+        }
+    }
+    result = OtxConnector(api_key=KEY).parse(ioc("evil.ru", IocType.DOMAIN), data)
+    assert [t.id for t in result.techniques] == ["T1105", "T1059.001"]
 
 
 @respx.mock
@@ -587,7 +687,7 @@ def test_shodan_recorded() -> None:
     c2 = c.parse(ioc(TF_IP_SHODAN, IocType.IPV4), load("shodan", "ip_c2"))
     assert c2.verdict is SourceVerdict.SUSPICIOUS and c2.trust.value == "low"
     assert c2.summary.startswith("Shodan отмечает: c2 · порты 22, 80, 7443 · nginx 1.25.5")
-    assert c2.details["vulns"] == ["CVE-2025-23419"] and c2.tags == ["c2", "eol-product"]
+    assert c2.cves == ["CVE-2025-23419"] and c2.tags == ["c2", "eol-product"]
     assert c2.evidence_url == f"https://www.shodan.io/host/{TF_IP_SHODAN}"
     # informational trust: a signal next to "unknown", never "malicious"
     agg = aggregate(c2.ioc, [c2])

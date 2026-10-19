@@ -8,9 +8,17 @@ from pathlib import Path
 import pytest
 from test_api import client_for, run_check
 
-from majesticti.api.export import _md
+from majesticti.api.export import _enrichment, _md
 from majesticti.core.extract import extract
-from majesticti.core.models import Ioc, IocType, SkipReason
+from majesticti.core.models import (
+    AttackTechnique,
+    Ioc,
+    IocType,
+    SandboxReport,
+    SkipReason,
+    SourceResult,
+    SourceVerdict,
+)
 from majesticti.db.engine import make_engine, make_sessionmaker, upgrade
 from majesticti.db.repo import HistoryRepo, Sessions, SqlCache
 from majesticti.maintenance import housekeeping, housekeeping_loop
@@ -92,6 +100,42 @@ async def test_markdown_export(tmp_path: Path) -> None:
     assert "| `8[.]8[.]8[.]8` | ipv4 | 🔴 вредоносный | hi | med |" in md
     assert "**Детали**" in md and "  - hi: вредоносный — hi says malicious" in md
     assert "это не означает" in md
+
+
+def test_markdown_enrichment_lines() -> None:
+    ioc = Ioc(value="8.8.8.8", type=IocType.IPV4)
+    now = datetime(2026, 10, 19, tzinfo=UTC)
+
+    def result(**fields: object) -> SourceResult:
+        return SourceResult(
+            source="s", ioc=ioc, verdict=SourceVerdict.MALICIOUS, fetched_at=now, **fields
+        )
+
+    lines = _enrichment(
+        [
+            result(
+                sandboxes=[
+                    SandboxReport(
+                        service="Tri|age", verdict=SourceVerdict.MALICIOUS, label="10/10"
+                    ),
+                    SandboxReport(
+                        service="CAPE", verdict=SourceVerdict.UNRATED
+                    ),  # no verdict: skip
+                    SandboxReport(service="X", verdict=SourceVerdict.BENIGN, label="*clean*"),
+                ],
+                techniques=[AttackTechnique(id="T1056", name="Input Capture")],
+            ),
+            result(
+                cves=["CVE-2025-1", "CVE-2025-1"], techniques=[AttackTechnique(id="T1056", name="")]
+            ),
+        ]
+    )
+    assert lines == [
+        "  - Песочницы: Tri\\|age — вредоносный (10/10), X — чистый (\\*clean\\*)",
+        "  - MITRE ATT&CK: T1056",
+        "  - CVE: CVE-2025-1",
+    ]
+    assert _enrichment([result()]) == []
 
 
 # --- housekeeping -----------------------------------------------------------------------------

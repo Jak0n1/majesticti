@@ -114,7 +114,11 @@ async def settings_page(request: Request, ctx: Ctx, user: PageUser) -> HTMLRespo
         ctx,
         user,
         "settings.html",
-        {"sources": await list_sources(ctx), "settings": ctx.settings},
+        {
+            "sources": await list_sources(ctx),
+            "settings": ctx.settings,
+            "feeds": await ctx.reference.feeds(),
+        },
     )
 
 

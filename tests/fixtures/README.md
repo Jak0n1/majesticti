@@ -17,6 +17,10 @@ not seen live yet:
 `pulse_info.count = 50`, the first 5 pulses, and shortened `description`, `references`,
 `attack_ids` and `tags`.
 
+`malwarebazaar/sha256_sandboxes.json` (Formbook, 11 vendors) and `sha256_valleyrat.json` (a
+signed sample most sandboxes call clean) were picked from `get_recent` (2026-10-19) for the
+variety of their `vendor_intel` entries.
+
 To record: put keys into `.env`, then
 
     uv run python scripts/record_fixture.py opentip domain update-check.xyz domain_orange

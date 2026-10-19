@@ -6,6 +6,7 @@ Context, not reputation: tags such as "c2" are set automatically by Shodan's sca
 they become a suspicious signal (informational trust), never a malicious verdict.
 """
 
+import re
 from typing import Any
 
 import httpx
@@ -19,6 +20,7 @@ SUSPICIOUS_TAGS = frozenset({"c2", "malware", "compromised", "doublepulsar"})
 MAX_PORTS = 12
 MAX_SOFTWARE = 4
 MAX_RELATED = 10
+_CVE = re.compile(r"CVE-\d{4}-\d{4,}")
 
 
 def _software(cpe: str) -> str:
@@ -50,7 +52,7 @@ class ShodanConnector(ApiConnector):
             return self.result(ioc, SourceVerdict.NOT_FOUND, summary="Нет данных в Shodan")
         ports = sorted(int(p) for p in data.get("ports") or [])
         software = list(dict.fromkeys(_software(str(c)) for c in data.get("cpes") or []))
-        vulns = sorted(str(v) for v in data.get("vulns") or [])
+        vulns = sorted({c for v in data.get("vulns") or [] if _CVE.fullmatch(c := str(v).upper())})
         tags = [str(t) for t in data.get("tags") or []]
         hostnames = [str(h) for h in data.get("hostnames") or []]
 
@@ -72,7 +74,6 @@ class ShodanConnector(ApiConnector):
             details={
                 "ports": ports,
                 "software": software,
-                "vulns": vulns,
                 "hostnames": hostnames,
             },
             tags=tags,
@@ -80,5 +81,6 @@ class ShodanConnector(ApiConnector):
                 RelatedObject(value=h, kind="hostname", verdict=SourceVerdict.UNRATED)
                 for h in hostnames[:MAX_RELATED]
             ],
+            cves=vulns,
             evidence_url=f"https://www.shodan.io/host/{ioc.value}",
         )

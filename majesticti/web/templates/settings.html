@@ -35,6 +35,17 @@
   </div>
 </section>
 <section class="panel">
+  <h2>Справочники CVE</h2>
+  <p class="muted">Показывают у CVE хоста, эксплуатируется ли уязвимость в атаках и насколько вероятна эксплуатация.
+    {% if settings.reference_update %}Скачиваются раз в сутки{% else %}Не скачиваются (MTI_REFERENCE_UPDATE=false){% endif %}{% if settings.reference_dir %}; файлы новее имеющихся берутся из <code>{{ settings.reference_dir }}</code>{% endif %}.</p>
+  <dl class="kv">
+    {% for name, title in [('kev', 'CISA KEV — эксплуатируются в атаках'), ('epss', 'FIRST EPSS — вероятность эксплуатации')] %}
+    <dt>{{ title }}</dt>
+    <dd>{% if feeds.get(name) %}{% set f = feeds[name] %}на {{ f.version[:10] }}, {{ '{:,}'.format(f.rows).replace(',', ' ') }} CVE — {{ f.origin }} <time datetime="{{ f.loaded_at.isoformat() }}">{{ f.loaded_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>{% else %}<span class="badge warn">не загружен</span>{% endif %}</dd>
+    {% endfor %}
+  </dl>
+</section>
+<section class="panel">
   <h2>Параметры</h2>
   <dl class="kv">
     <dt>История проверок</dt><dd>{{ 'сохраняется' if settings.history_enabled else 'выключена (MTI_HISTORY_ENABLED=false)' }}{% if settings.history_enabled %}, {{ 'хранится ' ~ settings.history_days ~ ' дн.' if settings.history_days else 'хранится бессрочно' }}{% endif %}</dd>

@@ -4,6 +4,7 @@ import csv
 import io
 
 from majesticti.api.schemas import CheckState
+from majesticti.core.models import CveInfo, SourceResult
 
 # Spreadsheets treat these leading characters as a formula. Source summaries are
 # third-party text, so a cell like "=HYPERLINK(...)" must not become live (CSV injection).
@@ -84,6 +85,58 @@ def _code(value: str) -> str:
     return "`" + value.replace("`", "'") + "`"
 
 
+def epss_text(epss: float) -> str:
+    """0.02795 → "2,8%", 0.86 → "86%", 0.0004 → "<0,1%" (Russian decimal comma)."""
+    percent = epss * 100
+    if percent < 0.1:
+        return "<0,1%"
+    return f"{percent:.0f}%" if percent >= 10 else f"{percent:.1f}%".replace(".", ",")
+
+
+def _cve_text(cve: str, info: CveInfo | None) -> str:
+    notes = []
+    if info is not None and info.kev:
+        notes.append("KEV, вымогатели" if info.kev_ransomware else "KEV")
+    if info is not None and info.epss is not None:
+        notes.append(f"EPSS {epss_text(info.epss)}")
+    return _md(cve) + (f" ({', '.join(notes)})" if notes else "")
+
+
+def _cve_rank(cve: str, cve_info: dict[str, CveInfo]) -> tuple[bool, float, str]:
+    info = cve_info.get(cve)
+    return (not (info and info.kev), -(info.epss or 0) if info else 0.0, cve)
+
+
+def _enrichment(
+    results: list[SourceResult], cve_info: dict[str, CveInfo] | None = None
+) -> list[str]:
+    """Sandboxes, ATT&CK techniques and CVEs of one IOC: context for the report, not a verdict."""
+    cve_info = cve_info or {}
+    # A sandbox with neither a verdict nor its own words (only a report link) says nothing here.
+    sandboxes = [
+        s
+        for r in results
+        for s in r.sandboxes
+        if s.verdict.value in _SRC and (s.verdict.value != "unrated" or s.label)
+    ]
+    techniques = list(dict.fromkeys(t.id for r in results for t in r.techniques))
+    cves = list(dict.fromkeys(c for r in results for c in r.cves))
+    lines = []
+    if sandboxes:
+        shown = ", ".join(
+            f"{_md(s.service)} — {_SRC[s.verdict.value]}"
+            + (f" ({_md(s.label)})" if s.label else "")
+            for s in sandboxes
+        )
+        lines.append(f"  - Песочницы: {shown}")
+    if techniques:
+        lines.append(f"  - MITRE ATT&CK: {', '.join(_md(t) for t in techniques)}")
+    if cves:
+        cves.sort(key=lambda c: _cve_rank(c, cve_info))
+        lines.append(f"  - CVE: {', '.join(_cve_text(c, cve_info.get(c)) for c in cves)}")
+    return lines
+
+
 def to_markdown(state: CheckState, titles: dict[str, str]) -> str:
     """For pasting into an incident report (TZ F-HS-5): summary, table, details."""
 
@@ -136,6 +189,7 @@ def to_markdown(state: CheckState, titles: dict[str, str]) -> str:
         item
         for item in state.iocs
         if any(r.verdict.value in ("malicious", "suspicious") for r in item.results)
+        or _enrichment(item.results)
     ]
     if details:
         lines += ["", "**Детали**", ""]
@@ -146,6 +200,7 @@ def to_markdown(state: CheckState, titles: dict[str, str]) -> str:
                     lines.append(
                         f"  - {_md(title(r.source))}: {_SRC[r.verdict.value]} — {_md(r.summary)}"
                     )
+            lines += _enrichment(item.results, state.cve_info)
     lines += [
         "",
         "_«Неизвестно» — объект не найден в источниках или нет подтверждения; это не означает, "

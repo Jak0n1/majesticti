@@ -1,22 +1,32 @@
-"""Repositories: persistent cache, daily quotas and check history."""
+"""Repositories: persistent cache, daily quotas, check history and CVE reference data."""
 
 import asyncio
 from collections.abc import Callable, Iterable, Sequence
 from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel
-from sqlalchemy import Select, delete, exists, func, select
+from sqlalchemy import Select, delete, exists, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from majesticti.core.cache import utcnow
-from majesticti.core.models import AggregateResult, AggregateVerdict, Ioc, IocType, SourceResult
+from majesticti.core.models import (
+    AggregateResult,
+    AggregateVerdict,
+    CveInfo,
+    Ioc,
+    IocType,
+    SourceResult,
+)
 from majesticti.core.quota import utc_today
 from majesticti.db.models import (
     CacheEntry,
     Check,
     CheckIoc,
+    EpssScore,
     IocRow,
+    KevEntry,
     QuotaUsage,
+    ReferenceFeed,
     SourceResultRow,
     User,
 )
@@ -303,3 +313,95 @@ class HistoryRepo:
     async def count_checks(self) -> int:
         async with self._sessions() as session:
             return await session.scalar(select(func.count()).select_from(Check)) or 0
+
+
+# --- CVE reference data ------------------------------------------------------------
+
+
+class FeedState(BaseModel):
+    name: str  # kev | epss
+    version: str  # the feed's own date (ISO)
+    rows: int
+    origin: str
+    loaded_at: datetime
+    checked_at: datetime
+
+
+_FEED_TABLES: dict[str, type[KevEntry] | type[EpssScore]] = {"kev": KevEntry, "epss": EpssScore}
+_INSERT_CHUNK = 10_000
+_LOOKUP_CHUNK = 500
+
+
+class ReferenceRepo:
+    """CISA KEV and FIRST EPSS in the database: replaced as a whole, looked up by CVE id."""
+
+    def __init__(self, sessions: Sessions, clock: Callable[[], datetime] = utcnow) -> None:
+        self._sessions = sessions
+        self._clock = clock
+
+    async def feeds(self) -> dict[str, FeedState]:
+        async with self._sessions() as session:
+            rows = (await session.scalars(select(ReferenceFeed))).all()
+        return {
+            r.name: FeedState(
+                name=r.name,
+                version=r.version,
+                rows=r.rows,
+                origin=r.origin,
+                loaded_at=r.loaded_at,
+                checked_at=r.checked_at,
+            )
+            for r in rows
+        }
+
+    async def replace(
+        self, feed: str, rows: Sequence[dict[str, object]], *, version: str, origin: str
+    ) -> None:
+        """All rows of a feed in one transaction: readers see either the old set or the new."""
+        table = _FEED_TABLES[feed]
+        now = self._clock()
+        async with self._sessions.begin() as session:
+            await session.execute(delete(table))
+            for start in range(0, len(rows), _INSERT_CHUNK):
+                await session.execute(insert(table), list(rows[start : start + _INSERT_CHUNK]))
+            await session.merge(
+                ReferenceFeed(
+                    name=feed,
+                    version=version,
+                    rows=len(rows),
+                    origin=origin,
+                    loaded_at=now,
+                    checked_at=now,
+                )
+            )
+
+    async def mark_checked(self, feed: str) -> None:
+        """A download found nothing newer: do not try again before the next day."""
+        async with self._sessions.begin() as session:
+            row = await session.get(ReferenceFeed, feed)
+            if row is not None:
+                row.checked_at = self._clock()
+
+    async def lookup(self, cves: Iterable[str]) -> dict[str, CveInfo]:
+        wanted = sorted(set(cves))
+        info = {cve: CveInfo(cve=cve) for cve in wanted}
+        async with self._sessions() as session:
+            for start in range(0, len(wanted), _LOOKUP_CHUNK):
+                chunk = wanted[start : start + _LOOKUP_CHUNK]
+                for kev in await session.scalars(select(KevEntry).where(KevEntry.cve.in_(chunk))):
+                    info[kev.cve] = info[kev.cve].model_copy(
+                        update={
+                            "kev": True,
+                            "kev_added": kev.date_added,
+                            "kev_ransomware": kev.ransomware,
+                            "kev_name": kev.name,
+                        }
+                    )
+                for epss in await session.scalars(
+                    select(EpssScore).where(EpssScore.cve.in_(chunk))
+                ):
+                    info[epss.cve] = info[epss.cve].model_copy(
+                        update={"epss": epss.epss, "epss_percentile": epss.percentile}
+                    )
+        # Only CVEs the reference data knows: an unknown one is simply absent.
+        return {cve: i for cve, i in info.items() if i.kev or i.epss is not None}

@@ -13,7 +13,7 @@ readonly MIN_COMPOSE=2.24.0
 readonly SOURCE_KEYS="MTI_ABUSECH_KEY MTI_OPENTIP_KEY MTI_OTX_KEY"
 # Set by compose or by this tool; an administrator must not override them in .env.
 readonly MANAGED_KEYS=" MTI_HOST MTI_PORT MTI_DATABASE_URL MTI_ALLOWED_HOSTS MTI_TRUSTED_PROXIES \
-MTI_TLS COMPOSE_FILE COMPOSE_PROJECT_NAME "
+MTI_TLS MTI_REFERENCE_DIR COMPOSE_FILE COMPOSE_PROJECT_NAME "
 
 ASSUME_YES=0
 CONFIG_FILE=""
@@ -287,6 +287,14 @@ install_files() { # BUNDLE
 		"$files/docker-compose.bundle.yml" "$files/.env.example" "$1/README.txt" "$PREFIX/"
 	install -m 644 "$files/deploy/Caddyfile" "$PREFIX/deploy/"
 	install -m 644 "$files/deploy/certs/README.md" "$PREFIX/deploy/certs/"
+	# CVE reference snapshot: a file an administrator put there later is newer — keep it.
+	install -d -m 755 "$PREFIX/reference"
+	local feed dest
+	for feed in "$files"/reference/*; do
+		[[ -f $feed ]] || continue
+		dest=$PREFIX/reference/$(basename "$feed")
+		[[ -f $dest && ! $feed -nt $dest ]] || install -p -m 644 "$feed" "$dest"
+	done
 	if [[ -f $PREFIX/deploy/certs/key.pem ]]; then
 		chown root:root "$PREFIX/deploy/certs/key.pem"
 		chmod 600 "$PREFIX/deploy/certs/key.pem"

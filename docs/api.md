@@ -40,6 +40,7 @@ curl -s -H "Authorization: Bearer $MTI_TOKEN" https://ti.corp.local/api/v1/sourc
 | `POST /api/v1/reports` | добавить отчёт в свою базу: `{title, text, verdict?, source?, url?, published?, notes?}` |
 | `GET /api/v1/reports?q=` | отчёты, новые первыми; `q` — название, источник или индикатор |
 | `GET` / `DELETE /api/v1/reports/{id}` | отчёт с индикаторами / удаление (автор или администратор) |
+| `GET /api/v1/reference` | справочники CVE: версии CISA KEV и FIRST EPSS, откуда и когда загружены |
 | `GET /api/v1/sources` | источники: ключ задан или нет, доверие, расход квоты (значения ключей не отдаются) |
 | `GET /api/v1/health` | `200`, если сервис и база в порядке, иначе `503` |
 
@@ -112,6 +113,23 @@ data: {"check_id": "…", "status": "done"}
 
 `GET /api/v1/check/{id}` возвращает `status` (`running` / `done` / `failed`), `received` из `expected`
 и список `iocs`: для каждого — `ioc`, `defanged`, `aggregate` и `results` по источникам.
+
+В ответе источника, кроме `summary`, `tags`, `related` и `details`, бывают:
+
+- `sandboxes` — вердикты песочниц по файлу (MalwareBazaar): `{service, verdict, label, family, url}`;
+- `techniques` — техники MITRE ATT&CK (OTX): `{id, name}`;
+- `cves` — CVE хоста (Shodan).
+
+На вердикт они не влияют. Для всех CVE из ответов в состоянии проверки есть `cve_info` — данные текущих
+справочников, а не на момент проверки:
+
+```json
+"cve_info": {"CVE-2024-3400": {"cve": "CVE-2024-3400", "kev": true, "kev_added": "2024-04-12",
+  "kev_ransomware": true, "kev_name": "Palo Alto Networks PAN-OS Command Injection Vulnerability",
+  "epss": 0.99999, "epss_percentile": 1.0}}
+```
+
+CVE, которых нет ни в KEV, ни в EPSS, в `cve_info` не попадают.
 
 `export?format=csv` — по строке на индикатор и по столбцу на источник, разделитель `;` и BOM, чтобы файл
 сразу открывался в Excel. Ячейки, начинающиеся с `=`, `+`, `-`, `@`, экранируются апострофом (защита от

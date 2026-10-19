@@ -2,6 +2,7 @@
 .env
 .env.*
 data/
+reference/
 *.db
 
 # Not needed in the image

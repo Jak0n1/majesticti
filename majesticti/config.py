@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     proxy: str | None = None  # outgoing HTTP(S) proxy for all sources (TZ F-EN-8)
     disabled_sources: Annotated[frozenset[str], NoDecode] = frozenset()  # "crtsh,rdap"
 
+    # CVE reference data (CISA KEV, FIRST EPSS): files in this folder are loaded when newer;
+    # with reference_update they are also downloaded once a day.
+    reference_dir: Path | None = Path("data/reference")
+    reference_update: bool = True
+
     # Source API keys (BYO-keys)
     abusech_key: SecretStr | None = None
     opentip_key: SecretStr | None = None

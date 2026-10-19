@@ -366,8 +366,38 @@
     }
     if (a.verdict === "unknown" && !waiting) notes.push(h("div", { class: "note", text: T.unknownNote }));
     if (a.allowlisted) notes.push(h("div", { class: "note", text: "Объект в вашем allowlist." }));
+    notes.push(renderEnrichment(item));
     notes.push(renderSightings(item));
     return h("div", { class: "hero-notes" }, notes);
+  }
+
+  function renderEnrichment(item) {
+    var sandboxes = [], techniques = [], cves = [];
+    item.results.forEach(function (r) {
+      sandboxes = sandboxes.concat(r.sandboxes || []);
+      (r.techniques || []).forEach(function (t) { if (techniques.indexOf(t.id) === -1) techniques.push(t.id); });
+      (r.cves || []).forEach(function (c) { if (cves.indexOf(c) === -1) cves.push(c); });
+    });
+    var lines = [];
+    if (sandboxes.length) {
+      var spread = ["malicious", "suspicious", "benign"].map(function (v) {
+        var n = sandboxes.filter(function (r) { return r.verdict === v; }).length;
+        return n ? T.src[v].toLowerCase() + " " + n : null;
+      }).filter(Boolean);
+      lines.push("Песочницы (" + sandboxes.length + "): " + (spread.length ? spread.join(", ") : "без вердиктов, только отчёты") + ".");
+    }
+    if (techniques.length) {
+      lines.push("MITRE ATT&CK: " + techniques.slice(0, 6).join(", ") + (techniques.length > 6 ? " и ещё " + (techniques.length - 6) : "") + ".");
+    }
+    var exploited = cves.filter(function (id) { return cveInfo(id).kev; }).length;
+    var nodes = lines.map(function (text) { return h("div", { class: "note", text: text }); });
+    if (cves.length) {
+      nodes.push(h("div", {
+        class: exploited ? "note warn" : "note",
+        text: "CVE на хосте: " + cves.length + (exploited ? ", эксплуатируются в атаках (CISA KEV): " + exploited : "") + ".",
+      }));
+    }
+    return nodes.length ? nodes : null;
   }
 
   function renderSightings(item) {
@@ -452,6 +482,13 @@
         ? h("div", { class: "tags" }, result.tags.map(function (t) { return h("span", { class: "tag", text: t }); }))
         : null,
       result.related && result.related.length ? renderRelated(result.related) : null,
+      result.sandboxes && result.sandboxes.length ? renderSandboxes(result.sandboxes) : null,
+      result.techniques && result.techniques.length
+        ? renderLinks("MITRE ATT&CK", result.techniques.map(function (t) {
+          return { text: t.id + (t.name ? " " + t.name : ""), title: t.name, url: attackUrl(t.id) };
+        }), 8)
+        : null,
+      result.cves && result.cves.length ? renderCves(result.cves) : null,
       details.length ? h("details", { class: "details" },
         h("summary", { text: "Подробнее" }),
         h("dl", null, details.map(function (k) {
@@ -474,6 +511,106 @@
           h("span", { class: "mono", text: defang(r.value) }),
           h("span", { class: "muted", text: r.kind + (r.note ? ", " + r.note : "") }));
       })));
+  }
+
+  function renderSandboxes(reports) {
+    // Verdicts of sandboxes that analysed the file, as MalwareBazaar relays them. The service's
+    // own words stay next to our verdict, so a reader can judge the disagreement themselves.
+    var counts = {};
+    reports.forEach(function (r) { counts[r.verdict] = (counts[r.verdict] || 0) + 1; });
+    var spread = ["malicious", "suspicious", "benign"].filter(function (v) { return counts[v]; })
+      .map(function (v) { return T.src[v].toLowerCase() + ": " + counts[v]; });
+    return h("details", { class: "sandboxes", open: reports.length <= 6 },
+      h("summary", {
+        title: "По данным MalwareBazaar; на сводный вердикт не влияют",
+        text: "Песочницы: " + reports.length + (spread.length ? " (" + spread.join(", ") + ")" : ""),
+      }),
+      h("ul", null, reports.map(function (r) {
+        var link = r.url && /^https?:\/\//i.test(r.url) ? safeUrl(r.url) : null;
+        var verdict = T.src[r.verdict] || r.verdict;
+        return h("li", { "data-verdict": r.verdict, title: verdict },
+          h("span", { class: "sb-service" },
+            h("span", { class: "visually-hidden", text: verdict + ": " }), r.service),
+          h("span", { class: "sb-words" },
+            r.label ? h("span", { text: r.label }) : null,
+            r.family ? h("span", { class: "tag", text: r.family }) : null),
+          link ? h("a", { href: link, target: "_blank", rel: "noopener noreferrer", text: "отчёт ↗" }) : h("span"));
+      })));
+  }
+
+  function renderLinks(title, items, openUpTo) {
+    return h("details", { class: "link-list", open: items.length <= openUpTo },
+      h("summary", { text: title + ": " + items.length }),
+      h("div", { class: "tags" }, items.map(function (item) {
+        return item.url
+          ? h("a", { class: "tag", href: item.url, target: "_blank", rel: "noopener noreferrer", title: item.title || null, text: item.text })
+          : h("span", { class: "tag", text: item.text });
+      })));
+  }
+
+  var CVE_SHOWN = 8;
+
+  function cveInfo(id) {
+    return (app.state && app.state.cve_info && app.state.cve_info[id]) || {};
+  }
+
+  function epssText(epss) {
+    var percent = epss * 100;
+    if (percent < 0.1) return "<0,1%";
+    return percent >= 10 ? Math.round(percent) + "%" : percent.toFixed(1).replace(".", ",") + "%";
+  }
+
+  function renderCves(list) {
+    // Exploited in the wild (CISA KEV) first, then by the chance of exploitation (FIRST EPSS).
+    var items = list.slice().sort(function (a, b) {
+      var x = cveInfo(a), y = cveInfo(b);
+      return (y.kev ? 1 : 0) - (x.kev ? 1 : 0) || (y.epss || 0) - (x.epss || 0) || (a < b ? -1 : a > b ? 1 : 0);
+    });
+    var exploited = items.filter(function (id) { return cveInfo(id).kev; }).length;
+    // A long list shows what matters first; the rest waits behind "ещё N".
+    var shown = Math.max(exploited, CVE_SHOWN);
+    var rest = items.length > shown + 2 ? items.slice(shown) : [];
+    var head = rest.length ? items.slice(0, shown) : items;
+    return h("details", { class: "cves", open: items.length <= 10 || exploited > 0 },
+      h("summary", { text: "CVE: " + items.length + (exploited ? ", эксплуатируются: " + exploited : "") }),
+      cveList(head),
+      rest.length ? h("details", { class: "cves-rest" },
+        h("summary", { text: "Ещё " + rest.length + " CVE" }), cveList(rest)) : null);
+  }
+
+  function cveList(items) {
+    return h("ul", null, items.map(function (id) {
+        var info = cveInfo(id);
+        var url = cveUrl(id);
+        return h("li", null,
+          url ? h("a", { class: "mono", href: url, target: "_blank", rel: "noopener noreferrer", text: id }) : h("span", { class: "mono", text: id }),
+          h("span", { class: "cve-marks" },
+            info.kev ? h("span", {
+              class: "badge v-malicious",
+              title: "В каталоге CISA KEV" + (info.kev_added ? " с " + localDate(info.kev_added) : "") + (info.kev_name ? ": " + info.kev_name : ""),
+              text: info.kev_ransomware ? "KEV · вымогатели" : "KEV",
+            }) : null,
+            info.epss !== undefined && info.epss !== null ? h("span", {
+              class: "muted",
+              title: "Вероятность эксплуатации в ближайшие 30 дней (FIRST EPSS)",
+              text: "EPSS " + epssText(info.epss),
+            }) : null));
+      }));
+  }
+
+  function localDate(iso) {
+    var parts = String(iso).split("-");
+    return parts.length === 3 ? parts[2] + "." + parts[1] + "." + parts[0] : iso;
+  }
+
+  // Links are built only from ids that match their format, never from source text.
+  function attackUrl(id) {
+    var m = /^T(\d{4})(?:\.(\d{3}))?$/.exec(id);
+    return m ? "https://attack.mitre.org/techniques/T" + m[1] + (m[2] ? "/" + m[2] : "") + "/" : null;
+  }
+
+  function cveUrl(id) {
+    return /^CVE-\d{4}-\d{4,}$/.test(id) ? "https://nvd.nist.gov/vuln/detail/" + id : null;
   }
 
   function formatValue(value) {

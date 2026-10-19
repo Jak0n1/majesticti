@@ -29,11 +29,11 @@ IP_ONLY = frozenset({IocType.IPV4})
 
 def settings(tmp_path: Path, **kw: Any) -> Settings:
     """Auth is off unless a test turns it on: these tests are about checks, not logins
-    (tests/test_auth.py covers accounts)."""
+    (tests/test_auth.py covers accounts). Reference data is never downloaded in tests."""
     return Settings(
         _env_file=None,  # type: ignore[call-arg]
         database_url=f"sqlite+aiosqlite:///{tmp_path / 'api.db'}",
-        **{"auth_enabled": False, **kw},
+        **{"auth_enabled": False, "reference_update": False, "reference_dir": None, **kw},
     )
 
 

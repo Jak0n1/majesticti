@@ -56,3 +56,8 @@ Docker — если его нет, установщик поставит docker.
     sudo majesticti help                    # остальные команды
 
 Настройки — /opt/majesticti/.env; после правки: sudo majesticti restart
+
+Справочники CVE (CISA KEV, FIRST EPSS) — снимок на дату сборки уже в архиве и кладётся в
+/opt/majesticti/reference. Сервер с интернетом обновляет их сам раз в сутки; на сервер без
+интернета свежие файлы можно положить туда вручную (docs/deploy.md, раздел 7) и поставить
+MTI_REFERENCE_UPDATE=false.
