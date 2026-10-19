@@ -5,8 +5,26 @@ import asyncio
 import getpass
 import secrets
 import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from majesticti import __version__
+
+if TYPE_CHECKING:
+    from majesticti.config import Settings
+
+
+def _warn_if_no_keys(settings: "Settings") -> None:
+    """.env is read from the current directory: started elsewhere, all keys silently vanish."""
+    if Path(".env").is_file() or settings.secret_values():
+        return
+    print(
+        f"Внимание: в текущем каталоге ({Path.cwd()}) нет файла .env, и ключи источников\n"
+        "(MTI_ABUSECH_KEY, MTI_OPENTIP_KEY, MTI_OTX_KEY) не заданы: abuse.ch, OpenTIP и OTX\n"
+        "работать не будут. База с учётками (./data) тоже ищется в текущем каталоге.\n"
+        "Запустите mti serve из каталога с .env.",
+        file=sys.stderr,
+    )
 
 
 def _serve(args: argparse.Namespace) -> int:
@@ -16,6 +34,7 @@ def _serve(args: argparse.Namespace) -> int:
     from majesticti.config import Settings
 
     settings = Settings()
+    _warn_if_no_keys(settings)
     uvicorn.run(
         "majesticti.api:create_app",
         factory=True,
