@@ -31,15 +31,16 @@ Self-hosted, open-source, свои ключи. Источники подобра
 
 ```mermaid
 flowchart LR
-    A["Текст, лог, письмо<br/>или список IOC"] --> B["Извлечение<br/>IP · домены · URL · хэши<br/>(в т.ч. hxxp и [.])"]
-    B --> C{"Параллельный<br/>опрос источников"}
+    A["Текст, лог,<br/>письмо или<br/>список IOC"] --> B["Извлечение<br/>IP · домены<br/>URL · хэши<br/>в т.ч. hxxp, [.]"]
+    B --> C{"Параллельный<br/>опрос<br/>источников"}
     C --> D1["abuse.ch"]
-    C --> D2["Kaspersky OpenTIP"]
-    C --> D3["AlienVault OTX"]
-    C --> D4["crt.sh · RDAP/WHOIS<br/>Shodan InternetDB"]
-    C --> D5["Свои отчёты"]
-    D1 & D2 & D3 & D4 & D5 --> E["Вердикт<br/>вредоносный · неизвестно · чистый"]
-    E --> F["Интерфейс · REST API<br/>CSV · JSON · Markdown"]
+    C --> D2["Kaspersky<br/>OpenTIP"]
+    C --> D3["AlienVault<br/>OTX"]
+    C --> D4["crt.sh<br/>RDAP / WHOIS"]
+    C --> D5["Shodan<br/>InternetDB"]
+    C --> D6["Свои отчёты"]
+    D1 & D2 & D3 & D4 & D5 & D6 --> E["Вердикт<br/>вредоносный<br/>неизвестно<br/>чистый"]
+    E --> F["Интерфейс<br/>REST API<br/>CSV · JSON<br/>Markdown"]
 ```
 
 ## Возможности
