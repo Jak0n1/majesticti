@@ -204,6 +204,8 @@ def _label(report: ReportSummary) -> str:
         parts.append(report.source)
     if report.published:
         parts.append(report.published.strftime("%d.%m.%Y"))
+    if report.username:  # who to ask about it
+        parts.append(f"добавил {report.username}")
     return ", ".join(parts)
 
 
@@ -236,7 +238,13 @@ class ReportsConnector(Connector):
             summary=summary,
             details={
                 "reports": [
-                    {"id": r.id, "title": r.title, "source": r.source, "verdict": r.verdict.value}
+                    {
+                        "id": r.id,
+                        "title": r.title,
+                        "source": r.source,
+                        "verdict": r.verdict.value,
+                        "author": r.username,
+                    }
                     for r in found
                 ],
             },

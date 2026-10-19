@@ -108,6 +108,17 @@ async def test_connector_verdicts(repo: ReportRepo) -> None:
     assert hit.evidence_url == f"/reports/{hit.details['reports'][0]['id']}"
 
 
+async def test_connector_names_the_report_author(repo: ReportRepo) -> None:
+    from majesticti.auth import AuthRepo
+
+    user_id = await AuthRepo(repo._sessions).create_user("alice", PASSWORD)
+    await repo.create(title="Шпион", text=REPORT, source="PT Fusion", user_id=user_id)
+    async with httpx.AsyncClient() as client:
+        hit = await ReportsConnector(repo).lookup(C2, client)
+    assert hit.summary == "Найден в отчёте «Шпион», PT Fusion, добавил alice"
+    assert hit.details["reports"][0]["author"] == "alice"
+
+
 # --- through the API and the pages --------------------------------------------------------
 
 

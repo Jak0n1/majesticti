@@ -31,6 +31,9 @@ WHOIS_TIMEOUT = 10.0
 EXPIRING_DAYS = 14
 _WHOIS_NOT_FOUND = re.compile(r"no entries found|no match|not found|no data found", re.I)
 _WHOIS_LINE = re.compile(r"^\s*([A-Za-z][\w /-]*?)\s*:\s*(.*?)\s*$")
+# The referral comes over plain TCP: only a host name is followed — no IP literals, ports or
+# junk — so a tampered answer cannot aim the connection at an arbitrary internal address.
+_WHOIS_HOST = re.compile(r"(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 
 type Payload = dict[str, Any]
 
@@ -120,7 +123,8 @@ class RdapConnector(ApiConnector):
             await _LIMITER.wait(WHOIS_IANA, self.min_interval)
             refer = parse_whois(await whois_query(WHOIS_IANA, tld))
             found = refer.get("whois") or refer.get("refer")
-            self._whois_referrals[tld] = found[0] if found else None
+            host = found[0].lower().rstrip(".") if found else ""
+            self._whois_referrals[tld] = host if _WHOIS_HOST.fullmatch(host) else None
         return self._whois_referrals[tld]
 
     # --- Fetch / parse ------------------------------------------------------------------

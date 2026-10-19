@@ -7,6 +7,7 @@
   ends their sessions at once.
 """
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -24,7 +25,9 @@ from majesticti.db.repo import Sessions
 
 MIN_PASSWORD_LENGTH = 10
 TOKEN_PREFIX = "mti_"  # noqa: S105 — a visible prefix of API tokens, not a secret
-_SCRYPT = {"n": 2**14, "r": 8, "p": 1}
+# OWASP-equivalent to N=2^17, p=1 at an eighth of the memory (16 MiB per hash): concurrent
+# logins must fit the container's memory limit. Older hashes are upgraded on login.
+_SCRYPT = {"n": 2**14, "r": 8, "p": 5}
 
 
 class AuthError(Exception):
@@ -59,6 +62,19 @@ def verify_password(password: str, stored: str) -> bool:
     except ValueError:
         return False
     return hmac.compare_digest(actual, expected)
+
+
+def needs_rehash(stored: str) -> bool:
+    return stored.split("$")[1:4] != [str(_SCRYPT[k]) for k in ("n", "r", "p")]
+
+
+# ~0.1 s of CPU each: off the event loop, so a login does not stall every other request.
+async def _hash(password: str) -> str:
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def _verify(password: str, stored: str) -> bool:
+    return await asyncio.to_thread(verify_password, password, stored)
 
 
 # Verified when the username does not exist, so the response time does not reveal it.
@@ -199,12 +215,13 @@ class AuthRepo:
     async def create_user(self, username: str, password: str, *, is_admin: bool = False) -> int:
         name = _normalize(username)
         check_password_policy(password)
+        password_hash = await _hash(password)
         async with self._sessions.begin() as session:
             if await session.scalar(select(User.id).where(User.username == name)) is not None:
                 raise AuthError(f"Пользователь {name} уже существует")
             user = User(
                 username=name,
-                password_hash=hash_password(password),
+                password_hash=password_hash,
                 is_admin=is_admin,
                 is_active=True,
                 created_at=self._clock(),
@@ -250,9 +267,10 @@ class AuthRepo:
         """Admin reset: also ends every session of the user."""
         check_password_policy(password)
         user = await self._user(username)
+        password_hash = await _hash(password)
         async with self._sessions.begin() as session:
             await session.execute(
-                update(User).where(User.id == user.id).values(password_hash=hash_password(password))
+                update(User).where(User.id == user.id).values(password_hash=password_hash)
             )
             await session.execute(delete(UserSession).where(UserSession.user_id == user.id))
             # A reset usually means a suspected compromise: tokens go too.
@@ -263,12 +281,13 @@ class AuthRepo:
         ends the other sessions)."""
         async with self._sessions() as session:
             user = await session.get(User, user_id)
-        if user is None or not verify_password(current, user.password_hash):
+        if user is None or not await _verify(current, user.password_hash):
             raise AuthError("Текущий пароль неверен")
         check_password_policy(new)
+        password_hash = await _hash(new)
         async with self._sessions.begin() as session:
             await session.execute(
-                update(User).where(User.id == user_id).values(password_hash=hash_password(new))
+                update(User).where(User.id == user_id).values(password_hash=password_hash)
             )
             await session.execute(delete(ApiToken).where(ApiToken.user_id == user_id))
 
@@ -280,14 +299,23 @@ class AuthRepo:
         async with self._sessions() as session:
             user = await session.scalar(select(User).where(User.username == name))
         if user is None:
-            verify_password(password, _DUMMY_HASH)
+            await _verify(password, _DUMMY_HASH)
             return None
-        if not verify_password(password, user.password_hash) or not user.is_active:
+        if not await _verify(password, user.password_hash) or not user.is_active:
             return None
+        rehashed = await _hash(password) if needs_rehash(user.password_hash) else None
         async with self._sessions.begin() as session:
             await session.execute(
                 update(User).where(User.id == user.id).values(last_login_at=self._clock())
             )
+            if rehashed is not None:
+                # Only if the hash is still the one just verified: a password changed
+                # meanwhile must not be overwritten with the old one.
+                await session.execute(
+                    update(User)
+                    .where(User.id == user.id, User.password_hash == user.password_hash)
+                    .values(password_hash=rehashed)
+                )
         return CurrentUser(id=user.id, username=user.username, is_admin=user.is_admin)
 
     # sessions

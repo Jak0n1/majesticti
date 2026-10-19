@@ -185,6 +185,10 @@ def rdap_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, str]]]
     answers = {
         ("whois.iana.org", "io"): "refer: whois.nic.io\n",
         ("whois.iana.org", "zz"): "domain: ZZ\n",
+        # Tampered referrals: never followed
+        ("whois.iana.org", "yy"): "refer: 10.0.0.1\n",
+        ("whois.iana.org", "xx"): "whois: whois.nic.xx:25\n",
+        ("whois.iana.org", "ww"): "refer: localhost\n",
     }
 
     async def fake_whois(server: str, query: str, limit_s: float = 10) -> str:
@@ -232,14 +236,18 @@ async def test_rdap_whois_fallback(
     assert result.details["protocol"] == "whois" and result.details["registrar"] == "R"
     await RdapConnector().lookup(ioc("evil.io", IocType.DOMAIN), client)
     await RdapConnector().lookup(ioc("again.io", IocType.DOMAIN), client)
-    result = await RdapConnector().lookup(ioc("evil.zz", IocType.DOMAIN), client)
-    assert result.verdict is SourceVerdict.UNSUPPORTED
+    for domain in ("evil.zz", "evil.yy", "evil.xx", "evil.ww"):
+        result = await RdapConnector().lookup(ioc(domain, IocType.DOMAIN), client)
+        assert result.verdict is SourceVerdict.UNSUPPORTED
     assert rdap_env == [
         ("whois.tcinet.ru", "evil.ru"),
         ("whois.iana.org", "io"),
         ("whois.nic.io", "evil.io"),
         ("whois.nic.io", "again.io"),  # referral cached
         ("whois.iana.org", "zz"),
+        ("whois.iana.org", "yy"),  # IP literal, port, bare name: asked, not followed
+        ("whois.iana.org", "xx"),
+        ("whois.iana.org", "ww"),
     ]
 
 

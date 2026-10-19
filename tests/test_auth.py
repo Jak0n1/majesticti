@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from sqlalchemy import select
 from test_api import TEXT, client_for
 
 from majesticti.auth import (
@@ -15,10 +16,12 @@ from majesticti.auth import (
     AuthRepo,
     LoginLimiter,
     hash_password,
+    needs_rehash,
     verify_password,
 )
 from majesticti.cli import main
 from majesticti.db.engine import make_engine, make_sessionmaker, upgrade
+from majesticti.db.models import User
 from majesticti.db.repo import Sessions
 
 PASSWORD = "correct-horse-battery"
@@ -92,6 +95,31 @@ async def test_users_and_authentication(sessions: Sessions) -> None:
     assert await auth.authenticate("alice", "another-long-password") is not None
     with pytest.raises(AuthError, match="не найден"):
         await auth.set_password("ghost", "another-long-password")
+
+
+async def test_old_password_hash_is_upgraded_on_login(
+    sessions: Sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import majesticti.auth as auth_module
+
+    async def stored() -> str:
+        async with sessions() as session:
+            return await session.scalar(select(User.password_hash)) or ""
+
+    auth = AuthRepo(sessions)
+    with monkeypatch.context() as m:
+        m.setattr(auth_module, "_SCRYPT", {"n": 2**14, "r": 8, "p": 1})  # 0.2.4 parameters
+        await auth.create_user("alice", PASSWORD)
+    old = await stored()
+    assert old.startswith("scrypt$16384$8$1$") and needs_rehash(old)
+
+    assert await auth.authenticate("alice", "wrong-password") is None
+    assert await stored() == old  # only a correct password upgrades
+    assert await auth.authenticate("alice", PASSWORD) is not None
+    new = await stored()
+    assert new.startswith("scrypt$16384$8$5$") and not needs_rehash(new)
+    assert await auth.authenticate("alice", PASSWORD) is not None
+    assert await stored() == new
 
 
 async def test_sessions_expire_slide_and_end(sessions: Sessions) -> None:
