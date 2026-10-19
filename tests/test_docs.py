@@ -54,6 +54,17 @@ def test_every_user_command_is_documented(capsys: pytest.CaptureFixture[str]) ->
     assert missing == [], f"deploy docs do not show `majesticti user {missing}`"
 
 
+def test_every_server_tool_command_is_documented() -> None:
+    # The dispatch in packaging/majesticti: `\tcommand) …` lines inside main().
+    tool = read("packaging/majesticti")
+    dispatch = tool[tool.index("\nmain() {") :]
+    commands = re.findall(r"^\t\t([a-z][a-z-]*)\)", dispatch, flags=re.M)
+    assert "status" in commands and "update" in commands
+    text = read("docs/deploy.md")
+    missing = [c for c in commands if f"majesticti {c}" not in text]
+    assert missing == [], f"docs/deploy.md does not show `majesticti {missing}`"
+
+
 def test_every_source_is_documented() -> None:
     text = read("docs/sources.md")
     names = [cls.name for cls in discover()] + ["reports"]

@@ -131,7 +131,7 @@ crt.sh и RDAP/WHOIS работают без ключей. Источник бе
 | `MTI_ALLOWLIST_PATH` | — | YAML с вашими доменами, сетями, хэшами ([формат](docs/verdict.md#6-ваш-allowlist)) |
 | `MTI_DISABLED_SOURCES` | — | выключить источники, например `crtsh,rdap` |
 | `MTI_OPENTIP_DAILY_LIMIT` | — | дневной лимит OpenTIP; по исчерпании источник показывает «лимит исчерпан» |
-| `MTI_PROXY` | — | HTTP(S)-прокси для запросов к источникам (WHOIS идёт напрямую) |
+| `MTI_PROXY` | — | HTTP-прокси для запросов к источникам, `http://[user:pass@]host:port` (WHOIS идёт напрямую; SOCKS, NTLM и прокси с расшифровкой TLS не поддерживаются) |
 | `MTI_LOG_LEVEL` | `INFO` | уровень логов (ключи в логах маскируются) |
 | `MTI_AUTH_ENABLED` | `true` | вход по учёткам; `false` — только для одного аналитика на localhost |
 | `MTI_SESSION_HOURS` | `12` | выход после стольких часов бездействия |
