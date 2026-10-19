@@ -23,7 +23,10 @@
       {% if api_docs %}<a class="nav-extra" href="/docs">API</a>{% endif %}
       {% endif %}
       {% if user %}
-      <a href="/profile" class="user-link" {% if active == 'profile' %}aria-current="page"{% endif %} title="Профиль">{{ user.username }}</a>
+      <a href="/profile" class="user-link" {% if active == 'profile' %}aria-current="page"{% endif %} title="Профиль">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.4 0-8 2.2-8 5v2h16v-2c0-2.8-3.6-5-8-5Z"/></svg>
+        <span>{{ user.username }}</span>
+      </a>
       <form method="post" action="/logout" class="inline-form">
         <button type="submit" class="icon-btn" title="Выйти" aria-label="Выйти">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h5v-2H5V5h5V3Zm6.6 4.4-1.4 1.4 2.2 2.2H9v2h8.4l-2.2 2.2 1.4 1.4L21.2 12l-4.6-4.6Z"/></svg>

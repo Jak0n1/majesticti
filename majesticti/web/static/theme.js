@@ -1,5 +1,5 @@
-// Theme: follows the OS unless the user picked one (TZ F-UI-6). Loaded in <head>, before
-// the first paint, so a saved dark theme does not flash white.
+// Theme: black by default, light only when the user picked it (TZ F-UI-6). Loaded in <head>,
+// before the first paint, so a saved light theme does not flash black.
 (function () {
   "use strict";
   var KEY = "mti-theme";
@@ -7,11 +7,10 @@
   try {
     var saved = localStorage.getItem(KEY);
     if (saved === "dark" || saved === "light") root.dataset.theme = saved;
-  } catch (e) { /* storage blocked: follow the OS */ }
+  } catch (e) { /* storage blocked: stay black */ }
 
   function current() {
-    if (root.dataset.theme) return root.dataset.theme;
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    return root.dataset.theme === "light" ? "light" : "dark";
   }
 
   document.addEventListener("DOMContentLoaded", function () {

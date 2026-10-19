@@ -264,11 +264,15 @@
     dom.status = h("span");
     dom.answers = h("span");
     dom.failed = h("div", { class: "alert danger", text: T.failed, hidden: true });
+    // One IOC: its verdict heads the check panel; many: a title, the table follows.
+    dom.hero = single ? h("div", { class: "hero" }) : null;
 
     var exportBase = "/api/v1/check/" + encodeURIComponent(state.id) + "/export?format=";
-    var head = h("section", { class: "panel" },
+    var head = h("section", { class: "panel check-panel" },
+      dom.progress,
+      dom.hero,
       h("div", { class: "check-head" },
-        h("span", { class: "title", text: state.iocs.length ? "Проверка · " + state.iocs.length + " IOC" : "Проверка" }),
+        single ? null : h("span", { class: "title", text: state.iocs.length ? "Проверка: " + state.iocs.length + " IOC" : "Проверка" }),
         h("span", { class: "check-meta" },
           h("time", { datetime: state.created_at, text: localTime(state.created_at) }),
           state.case_tag ? h("a", { href: "/case/" + encodeURIComponent(state.case_tag), text: state.case_tag }) : null,
@@ -277,18 +281,19 @@
           dom.status,
           dom.answers),
         h("span", { class: "spacer" }),
-        state.iocs.length ? h("a", { class: "btn small", href: exportBase + "csv", download: "", text: "CSV" }) : null,
-        state.iocs.length ? h("a", { class: "btn small", href: exportBase + "json", download: "", text: "JSON" }) : null,
-        state.iocs.length ? h("a", { class: "btn small", href: exportBase + "md", download: "", text: "Markdown", title: "Для вставки в отчёт" }) : null,
-        state.iocs.length ? h("button", { type: "button", class: "btn small", text: "Перепроверить без кэша", onclick: recheck }) : null,
-        h("button", { type: "button", class: "btn small", text: "Новая проверка", onclick: showInput })),
-      dom.progress,
+        h("span", { class: "actions" },
+          state.iocs.length ? h("a", { class: "btn small", href: exportBase + "csv", download: "", text: "CSV" }) : null,
+          state.iocs.length ? h("a", { class: "btn small", href: exportBase + "json", download: "", text: "JSON" }) : null,
+          state.iocs.length ? h("a", { class: "btn small", href: exportBase + "md", download: "", text: "Markdown", title: "Для вставки в отчёт" }) : null,
+          state.iocs.length ? h("button", { type: "button", class: "btn small", text: "Перепроверить без кэша", onclick: recheck }) : null,
+          h("button", { type: "button", class: "btn small", text: "Новая проверка", onclick: showInput }))),
       dom.failed,
       renderSkipped(state.skipped));
 
     dom.body = h("div");
     app.root.replaceChildren(head, dom.body);
     if (!state.iocs.length) {
+      dom.mode = null;
       dom.body.append(h("div", { class: "panel empty", text: "Индикаторы не найдены во введённом тексте." }));
     } else if (single) {
       dom.mode = "single";
@@ -305,7 +310,7 @@
     return h("details", { class: "skipped" },
       h("summary", { text: "Не проверялось: " + skipped.length }),
       h("ul", null, skipped.map(function (s) {
-        return h("li", null, h("span", { class: "mono", text: defang(s.value) }), " — " + (T.skip[s.reason] || s.reason));
+        return h("li", null, h("span", { class: "mono", text: defang(s.value) }), ": " + (T.skip[s.reason] || s.reason));
       })));
   }
 
@@ -329,51 +334,40 @@
 
   function renderSingle() {
     var item = app.items.values().next().value;
-    dom.body.replaceChildren(
-      h("section", { class: "panel" }, renderVerdict(item, true)),
-      renderCards(item));
+    var a = item.aggregate;
+    dom.hero.setAttribute("data-verdict", verdictGroup(item));
+    fill(dom.hero,
+      h("div", null,
+        h("div", { class: "hero-verdict", text: T.agg[a.verdict] }),
+        h("div", { class: "ioc-line" },
+          h("span", { class: "ioc-value", text: item.defanged }),
+          h("span", { class: "ioc-type", text: T.type[item.ioc.type] }))),
+      h("div", { class: "hero-copy" },
+        copyButton("Копировать", item.ioc.value),
+        copyButton("Копировать defang", item.defanged)),
+      renderNotes(item));
+    fill(dom.body, renderResults(item));
   }
 
-  function renderVerdict(item, withHero) {
+  function renderNotes(item) {
+    // What the verdict rests on, one line each: the reader sees why before the cards.
     var a = item.aggregate;
     var waiting = pendingSources(item).length;
-    var note = waiting ? "предварительно: ждём " + waiting + " ист." : T.aggNote[a.verdict];
-    var nodes = [];
-    if (withHero) {
-      nodes.push(h("div", { class: "hero" },
-        h("div", { class: "hero-verdict v-" + a.verdict }, T.agg[a.verdict], h("small", { text: note })),
-        h("div", null,
-          h("div", { class: "ioc-line" },
-            h("span", { class: "badge", text: T.type[item.ioc.type] }),
-            h("span", { class: "ioc-value", text: item.defanged })),
-          h("div", { class: "ioc-line", style: null },
-            copyButton("Копировать", item.ioc.value),
-            copyButton("Копировать defang", item.defanged)))));
-    }
-    nodes.push(renderAlerts(item));
-    nodes.push(renderSightings(item));
-    return nodes;
-  }
-
-  function renderAlerts(item) {
-    var a = item.aggregate;
-    var alerts = [];
+    var notes = [];
+    if (waiting) notes.push(h("div", { class: "note", text: "Предварительно: ждём ответа ещё " + waiting + " ист." }));
     if (a.conflict) {
-      alerts.push(h("div", { class: "alert danger", text: "Источники противоречат друг другу: одни считают объект вредоносным, другие — чистым." }));
+      notes.push(h("div", { class: "note danger", text: "Источники противоречат друг другу: одни считают объект вредоносным, другие — чистым." }));
     }
     if (a.verdict === "malicious" && a.malicious_sources.length) {
-      alerts.push(h("div", { class: "alert danger", text: "Вредоносный по данным: " + a.malicious_sources.map(sourceTitle).join(", ") + "." }));
+      notes.push(h("div", { class: "note danger", text: "Вредоносный по данным: " + a.malicious_sources.map(sourceTitle).join(", ") + "." }));
     }
     if (a.suspicious_sources.length) {
-      alerts.push(h("div", { class: "alert warn", text: "Есть подозрительные сигналы: " + a.suspicious_sources.map(sourceTitle).join(", ") + "." }));
+      notes.push(h("div", { class: "note warn", text: "Подозрительные сигналы: " + a.suspicious_sources.map(sourceTitle).join(", ") + "." }));
     }
-    if (a.verdict === "unknown" && !pendingSources(item).length) {
-      alerts.push(h("div", { class: "alert info", text: T.unknownNote }));
-    }
-    if (a.allowlisted) {
-      alerts.push(h("div", { class: "alert info", text: "Объект в вашем allowlist." }));
-    }
-    return alerts.length ? h("div", { class: "alerts" }, alerts) : null;
+    if (a.verdict === "unknown" && !waiting) notes.push(h("div", { class: "note", text: T.unknownNote }));
+    if (a.allowlisted) notes.push(h("div", { class: "note", text: "Объект в вашем allowlist." }));
+    notes.push(renderSightings(item));
+    return h("div", { class: "hero-notes" }, notes);
   }
 
   function renderSightings(item) {
@@ -388,26 +382,58 @@
       var previous = data.sightings.filter(function (s) { return s.check_id !== app.checkId; });
       if (!previous.length) return;
       fill(box, "Встречался ранее: ", previous.slice(0, 5).map(function (s) {
-        var label = localTime(s.created_at) + (s.case_tag ? " · " + s.case_tag : "") + (s.username ? " · " + s.username : "");
+        var label = localTime(s.created_at) + (s.case_tag ? ", " + s.case_tag : "") + (s.username ? ", " + s.username : "");
         return h("a", { href: "/check/" + encodeURIComponent(s.check_id), text: label });
       }));
     });
     return box;
   }
 
-  // --- rendering: source cards ----------------------------------------------------------
+  // --- rendering: source results ----------------------------------------------------------
+  //
+  // Sources that found something get full cards, most dangerous first. Sources with nothing
+  // to say ("not found") and those still running are a compact strip; failures are a list
+  // with the reason, which an administrator needs to see (network, key, quota).
 
-  function renderCards(item) {
-    var cards = [];
-    var names = Array.from(item.results.keys()).sort();
-    names.forEach(function (name) { cards.push(renderCard(item.results.get(name))); });
-    pendingSources(item).forEach(function (name) {
-      cards.push(h("article", { class: "card pending" },
-        h("div", { class: "card-head" },
-          h("span", { class: "card-title", text: sourceTitle(name) }),
-          badge("pending"))));
+  var FOUND_RANK = { malicious: 0, suspicious: 1, benign: 2, unrated: 3 };
+  var TRUST_RANK = { high: 0, medium: 1, low: 2 };
+
+  function renderResults(item) {
+    var found = [], quiet = [], problems = [];
+    item.results.forEach(function (result) {
+      if (result.verdict in FOUND_RANK) found.push(result);
+      else if (result.verdict === "not_found") quiet.push(result);
+      else problems.push(result);
     });
-    return h("div", { class: "cards" }, cards);
+    found.sort(function (x, y) {
+      var tx = (app.sources.get(x.source) || {}).trust, ty = (app.sources.get(y.source) || {}).trust;
+      return FOUND_RANK[x.verdict] - FOUND_RANK[y.verdict] ||
+        (TRUST_RANK[tx] || 0) - (TRUST_RANK[ty] || 0) ||
+        sourceTitle(x.source).localeCompare(sourceTitle(y.source));
+    });
+    var byTitle = function (x, y) { return sourceTitle(x.source).localeCompare(sourceTitle(y.source)); };
+    quiet.sort(byTitle);
+    problems.sort(byTitle);
+    var pending = pendingSources(item).sort(function (x, y) { return sourceTitle(x).localeCompare(sourceTitle(y)); });
+
+    return h("div", { class: "results" },
+      found.length ? group("Есть данные: " + found.length, h("div", { class: "cards" }, found.map(renderCard))) : null,
+      pending.length ? group("Ждём ответа", h("div", { class: "quiet" }, pending.map(function (name) {
+        return h("span", { class: "quiet-chip pending", text: sourceTitle(name) });
+      }))) : null,
+      quiet.length ? group("Нет данных", h("div", { class: "quiet" }, quiet.map(function (r) {
+        return h("span", { class: "quiet-chip", title: r.summary || null, text: sourceTitle(r.source) });
+      }))) : null,
+      problems.length ? group("Не ответили", h("ul", { class: "problems" }, problems.map(function (r) {
+        return h("li", null,
+          h("span", { class: "src", text: sourceTitle(r.source) }),
+          badge(r.verdict),
+          r.summary ? h("span", { class: "why", text: r.summary }) : null);
+      }))) : null);
+  }
+
+  function group(title, content) {
+    return h("section", null, h("h3", { class: "group-title", text: title }), content);
   }
 
   function renderCard(result) {
@@ -417,7 +443,7 @@
       var v = result.details[k];
       return v !== null && v !== "" && !(Array.isArray(v) && !v.length) && !(typeof v === "object" && !Array.isArray(v) && !Object.keys(v).length);
     });
-    return h("article", { class: "card" },
+    return h("article", { class: "card", "data-verdict": result.verdict },
       h("div", { class: "card-head" },
         h("span", { class: "card-title", title: sourceTitle(result.source), text: sourceTitle(result.source) }),
         badge(result.verdict)),
@@ -446,7 +472,7 @@
         return h("li", null,
           badge(r.verdict),
           h("span", { class: "mono", text: defang(r.value) }),
-          h("span", { class: "muted", text: r.kind + (r.note ? " · " + r.note : "") }));
+          h("span", { class: "muted", text: r.kind + (r.note ? ", " + r.note : "") }));
       })));
   }
 
@@ -490,7 +516,7 @@
       return th;
     });
     dom.tbody = h("tbody");
-    return h("section", { class: "panel" },
+    return h("section", { class: "panel multi" },
       dom.chips,
       h("div", { class: "filters" }, dom.search, dom.type, dom.verdict),
       h("div", { class: "table-wrap" },
@@ -503,7 +529,10 @@
     var labels = { malicious: "Вредоносных", signals: "С сигналами", unknown: "Неизвестных", benign: "Чистых" };
     var classes = { malicious: "v-malicious", signals: "v-suspicious", unknown: "v-unknown", benign: "v-benign" };
     fill(dom.chips, Object.keys(counts).filter(function (k) { return counts[k]; }).map(function (k) {
-      var chip = h("button", { type: "button", class: "badge " + classes[k], text: labels[k] + ": " + counts[k] });
+      var chip = h("button", {
+        type: "button", class: "badge " + classes[k], text: labels[k] + ": " + counts[k],
+        "aria-pressed": app.filter.verdict === k ? "true" : "false",
+      });
       chip.addEventListener("click", function () {
         app.filter.verdict = app.filter.verdict === k ? "" : k;
         dom.verdict.value = app.filter.verdict;
@@ -550,7 +579,10 @@
       var open = app.expanded.has(key);
       var a = item.aggregate;
       var waiting = pendingSources(item).length;
-      var row = h("tr", { class: "ioc-row", "aria-expanded": open ? "true" : "false", tabindex: "0" },
+      var row = h("tr", {
+        class: "ioc-row", "aria-expanded": open ? "true" : "false", tabindex: "0",
+        "data-verdict": verdictGroup(item),
+      },
         h("td", { class: "ioc" }, item.defanged,
           fromUrl[item.ioc.value] ? h("span", { class: "from-url", title: defang(fromUrl[item.ioc.value]), text: "хост из URL" }) : null),
         h("td", { class: "col-type", text: T.type[item.ioc.type] }),
@@ -571,11 +603,12 @@
       if (open) {
         rows.push(h("tr", { class: "detail" },
           h("td", { colspan: "5" },
-            h("div", { class: "ioc-line" },
-              copyButton("Копировать", item.ioc.value),
-              copyButton("Копировать defang", item.defanged)),
-            renderVerdict(item, false),
-            h("div", { style: null }, renderCards(item)))));
+            h("div", { class: "detail-head" },
+              renderNotes(item),
+              h("span", { class: "hero-copy" },
+                copyButton("Копировать", item.ioc.value),
+                copyButton("Копировать defang", item.defanged))),
+            renderResults(item))));
       }
     });
     if (!rows.length) {
