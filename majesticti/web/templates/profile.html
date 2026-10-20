@@ -12,7 +12,8 @@
 <section class="panel">
   <h2>API-токены</h2>
   <p class="muted">Для скриптов и интеграций: заголовок <code>Authorization: Bearer &lt;токен&gt;</code>.
-    Токен действует от вашего имени, пока вы его не отзовёте.</p>
+    Токен действует от вашего имени до конца срока или пока вы его не отзовёте; наибольший срок задаёт
+    администратор (<code>MTI_API_TOKEN_DAYS</code>).</p>
   {% if new_token %}
   <p class="notice ok">Новый токен — скопируйте его сейчас, второй раз он не будет показан:</p>
   <p class="token-box">{{ new_token }}</p>
@@ -20,16 +21,26 @@
   {% if tokens %}
   <div class="table-wrap">
     <table class="table">
-      <thead><tr><th>Название</th><th>Создан</th><th>Последнее использование</th><th></th></tr></thead>
+      <thead><tr><th>Название</th><th>Создан</th><th>Действует до</th><th>Последнее использование</th><th></th></tr></thead>
       <tbody>
         {% for t in tokens %}
+        {% set expired = t.expires_at and t.expires_at <= now %}
         <tr>
           <td>{{ t.name }}</td>
           <td><time datetime="{{ t.created_at.isoformat() }}">{{ t.created_at.strftime('%d.%m.%Y %H:%M') }} UTC</time></td>
+          <td>
+            {% if t.expires_at %}
+            <time datetime="{{ t.expires_at.isoformat() }}">{{ t.expires_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>
+            {% set secs = (t.expires_at - now).total_seconds() %}
+            {% set left = (secs / 86400) | round(0, 'ceil') | int %}
+            {% if expired %}<span class="badge v-error">истёк</span>
+            {% elif left <= 14 %}<span class="badge warn">{{ 'меньше суток' if secs < 86400 else 'через ' ~ left ~ ' дн.' }}</span>{% endif %}
+            {% else %}<span class="muted">без срока</span>{% endif %}
+          </td>
           <td>{% if t.last_used_at %}<time datetime="{{ t.last_used_at.isoformat() }}">{{ t.last_used_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>{% else %}<span class="muted">не использовался</span>{% endif %}</td>
           <td>
             <form method="post" action="/profile/tokens/{{ t.id }}/revoke" class="inline-form">
-              <button type="submit" class="btn small">Отозвать</button>
+              <button type="submit" class="btn small">{{ 'Удалить' if expired else 'Отозвать' }}</button>
             </form>
           </td>
         </tr>
@@ -40,6 +51,11 @@
   {% endif %}
   <form method="post" action="/profile/tokens" class="form-row">
     <input type="text" name="name" maxlength="100" placeholder="Название, например «скрипт выгрузки»">
+    <select name="days" aria-label="Срок действия">
+      {% for d in token_terms %}
+      <option value="{{ d }}" {% if d == token_default %}selected{% endif %}>{{ {30: 'на 30 дней', 90: 'на 90 дней', 365: 'на 1 год', 0: 'без срока'}.get(d, 'на ' ~ d ~ ' дн.') }}</option>
+      {% endfor %}
+    </select>
     <button type="submit" class="btn">Создать токен</button>
   </form>
 </section>

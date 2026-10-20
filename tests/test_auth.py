@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from test_api import TEXT, client_for
 
 from majesticti.auth import (
@@ -21,7 +21,7 @@ from majesticti.auth import (
 )
 from majesticti.cli import main
 from majesticti.db.engine import make_engine, make_sessionmaker, upgrade
-from majesticti.db.models import User
+from majesticti.db.models import ApiToken, User
 from majesticti.db.repo import Sessions
 
 PASSWORD = "correct-horse-battery"
@@ -178,6 +178,52 @@ async def test_api_tokens(sessions: Sessions) -> None:
     assert await auth.token_user(token) is None
 
 
+async def test_api_token_lifetime(sessions: Sessions) -> None:
+    t0 = datetime(2026, 10, 20, 12, tzinfo=UTC)
+    now = [t0]
+    auth = AuthRepo(sessions, clock=lambda: now[0])  # MTI_API_TOKEN_DAYS=365, the default
+    user_id = await auth.create_user("erin", PASSWORD)
+    assert auth.token_terms() == [30, 90, 365] and auth.default_token_days() == 90
+    month = await auth.create_token(user_id, "month", 30)
+    default = await auth.create_token(user_id, "default")
+    for bad in (0, 7, 400):
+        with pytest.raises(AuthError):
+            await auth.create_token(user_id, "x", bad)
+    infos = {i.name: i for i in await auth.list_tokens(user_id)}
+    assert infos["month"].expires_at == t0 + timedelta(days=30)
+    assert infos["default"].expires_at == t0 + timedelta(days=90)
+
+    now[0] = t0 + timedelta(days=30) - timedelta(seconds=1)
+    assert await auth.token_user(month) is not None
+    now[0] = t0 + timedelta(days=30)
+    assert await auth.token_user(month) is None  # expired: refused like a forged token
+    assert await auth.token_user(default) is not None
+
+    # A token from before 0.7.3 has no end date: the limit counts from its creation.
+    async with sessions.begin() as session:
+        await session.execute(update(ApiToken).values(expires_at=None))
+    now[0] = t0 + timedelta(days=364)
+    assert await auth.token_user(default) is not None
+    now[0] = t0 + timedelta(days=365)
+    assert await auth.token_user(default) is None
+
+    # The administrator lowers MTI_API_TOKEN_DAYS: tokens already issued get shorter.
+    short = AuthRepo(sessions, token_days=60, clock=lambda: now[0])
+    assert short.token_terms() == [30, 60] and short.default_token_days() == 60
+    now[0] = t0
+    fresh = await auth.create_token(user_id, "year", 365)
+    now[0] = t0 + timedelta(days=61)
+    assert await auth.token_user(fresh) is not None and await short.token_user(fresh) is None
+
+    # No limit: a token without an end date can be made and lives on.
+    endless = AuthRepo(sessions, token_days=0, clock=lambda: now[0])
+    assert endless.token_terms() == [30, 90, 365, 0]
+    forever = await endless.create_token(user_id, "forever", 0)
+    now[0] = t0 + timedelta(days=3650)
+    assert await endless.token_user(forever) is not None
+    assert {i.name: i.expires_at for i in await endless.list_tokens(user_id)}["forever"] is None
+
+
 async def test_change_own_password(sessions: Sessions) -> None:
     auth = AuthRepo(sessions)
     user_id = await auth.create_user("erin", PASSWORD)
@@ -307,9 +353,17 @@ async def test_profile_tokens_and_password(tmp_path: Path) -> None:
         await login(api, "alice")
         assert "API-токены" in (await api.get("/profile")).text
 
-        created = await api.post("/profile/tokens", data={"name": "скрипт"}, headers=ORIGIN)
+        page = (await api.get("/profile")).text
+        assert '<option value="90" selected>на 90 дней</option>' in page
+        assert 'value="0"' not in page  # no endless tokens under the default limit
+        bad = await api.post("/profile/tokens", data={"name": "x", "days": "999"}, headers=ORIGIN)
+        assert bad.status_code == 400 and "срок действия токена недоступен" in bad.text
+        created = await api.post(
+            "/profile/tokens", data={"name": "скрипт", "days": "30"}, headers=ORIGIN
+        )
         token = re.search(r"mti_[A-Za-z0-9_-]{20,}", created.text)
         assert token is not None and "второй раз он не будет показан" in created.text
+        assert "Действует до" in created.text
         assert "mti_" not in (await api.get("/profile")).text  # shown once only
         headers = {"Authorization": f"Bearer {token.group()}"}
         assert (await api.get("/api/v1/sources", headers=headers)).status_code == 200

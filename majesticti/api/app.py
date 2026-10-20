@@ -89,7 +89,11 @@ def create_app(
                     cache=cache,
                     quota=quota,
                     sessions=sessions,
-                    auth=AuthRepo(sessions, session_ttl=timedelta(hours=settings.session_hours)),
+                    auth=AuthRepo(
+                        sessions,
+                        session_ttl=timedelta(hours=settings.session_hours),
+                        token_days=settings.api_token_days,
+                    ),
                     limiter=LoginLimiter(),
                     reports=reports,
                     reference=reference,

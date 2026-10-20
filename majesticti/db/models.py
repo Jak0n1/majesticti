@@ -86,6 +86,7 @@ class ApiToken(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
     created_at: Mapped[datetime]
     last_used_at: Mapped[datetime | None]
+    expires_at: Mapped[datetime | None]  # None: no end date of its own (MTI_API_TOKEN_DAYS)
 
 
 class Check(Base):

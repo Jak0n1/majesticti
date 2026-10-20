@@ -26,6 +26,7 @@ from majesticti.api.deps import (
 )
 from majesticti.api.routes import can_delete, list_sources
 from majesticti.auth import AuthError, CurrentUser
+from majesticti.core.cache import utcnow
 from majesticti.core.extract import defang
 
 TEMPLATES = Jinja2Templates(directory=str(files("majesticti.web").joinpath("templates")))
@@ -268,6 +269,9 @@ async def _profile(
         "profile.html",
         {
             "tokens": await ctx.auth.list_tokens(user.id),
+            "token_terms": ctx.auth.token_terms(),
+            "token_default": ctx.auth.default_token_days(),
+            "now": utcnow(),
             "message": message,
             "error": error,
             "new_token": new_token,
@@ -325,7 +329,14 @@ async def create_token(request: Request, ctx: Ctx, user: SessionUser) -> Respons
     if user is None:
         return RedirectResponse("/", status_code=303)
     form = await _form(request)
-    token = await ctx.auth.create_token(user.id, form.get("name", ""))
+    raw_days = form.get("days", "")
+    try:
+        days = int(raw_days) if raw_days else None
+        token = await ctx.auth.create_token(user.id, form.get("name", ""), days)
+    except (ValueError, AuthError):
+        return await _profile(
+            request, ctx, user, error="Такой срок действия токена недоступен", status_code=400
+        )
     return await _profile(request, ctx, user, new_token=token)
 
 

@@ -25,6 +25,9 @@ from majesticti.db.repo import Sessions
 
 MIN_PASSWORD_LENGTH = 10
 TOKEN_PREFIX = "mti_"  # noqa: S105 — a visible prefix of API tokens, not a secret
+# Lifetimes offered when a token is created, days; 0 = no end date (only without a limit).
+TOKEN_TERMS = (30, 90, 365)
+DEFAULT_TOKEN_DAYS = 90
 # OWASP-equivalent to N=2^17, p=1 at an eighth of the memory (16 MiB per hash): concurrent
 # logins must fit the container's memory limit. Older hashes are upgraded on login.
 _SCRYPT = {"n": 2**14, "r": 8, "p": 5}
@@ -189,6 +192,7 @@ class TokenInfo(BaseModel):
     name: str
     created_at: datetime
     last_used_at: datetime | None
+    expires_at: datetime | None  # the effective end: its own date or the MTI_API_TOKEN_DAYS bound
 
 
 def _normalize(username: str) -> str:
@@ -204,10 +208,12 @@ class AuthRepo:
         sessions: Sessions,
         *,
         session_ttl: timedelta = timedelta(hours=12),
+        token_days: int = 365,
         clock: Callable[[], datetime] = utcnow,
     ) -> None:
         self._sessions = sessions
         self._ttl = session_ttl
+        self._token_days = token_days  # 0 = no limit
         self._clock = clock
 
     # users
@@ -376,16 +382,40 @@ class AuthRepo:
 
     # API tokens
 
-    async def create_token(self, user_id: int, name: str) -> str:
+    def token_terms(self) -> list[int]:
+        """Lifetimes a new token may get, days, shortest first; 0 means no end date."""
+        limit = self._token_days
+        if not limit:
+            return [*TOKEN_TERMS, 0]
+        return sorted({d for d in TOKEN_TERMS if d <= limit} | {limit})
+
+    def default_token_days(self) -> int:
+        terms = self.token_terms()
+        return DEFAULT_TOKEN_DAYS if DEFAULT_TOKEN_DAYS in terms else max(terms)
+
+    def _expiry(self, token: ApiToken) -> datetime | None:
+        """Its own end date, cut to MTI_API_TOKEN_DAYS from creation: lowering the limit
+        shortens tokens already issued, and tokens from before 0.7.3 get an end too."""
+        ends = [token.expires_at] if token.expires_at else []
+        if self._token_days:
+            ends.append(token.created_at + timedelta(days=self._token_days))
+        return min(ends, default=None)
+
+    async def create_token(self, user_id: int, name: str, days: int | None = None) -> str:
+        days = self.default_token_days() if days is None else days
+        if days not in self.token_terms():
+            raise AuthError("Такой срок действия токена недоступен")
         name = name.strip()[:100] or "токен"
         token = new_secret(TOKEN_PREFIX)
+        now = self._clock()
         async with self._sessions.begin() as session:
             session.add(
                 ApiToken(
                     user_id=user_id,
                     name=name,
                     token_hash=digest(token),
-                    created_at=self._clock(),
+                    created_at=now,
+                    expires_at=now + timedelta(days=days) if days else None,
                 )
             )
         return token
@@ -397,7 +427,11 @@ class AuthRepo:
             )
             return [
                 TokenInfo(
-                    id=t.id, name=t.name, created_at=t.created_at, last_used_at=t.last_used_at
+                    id=t.id,
+                    name=t.name,
+                    created_at=t.created_at,
+                    last_used_at=t.last_used_at,
+                    expires_at=self._expiry(t),
                 )
                 for t in tokens
             ]
@@ -423,6 +457,8 @@ class AuthRepo:
             return None
         api_token, user = row
         now = self._clock()
+        if (end := self._expiry(api_token)) is not None and now >= end:
+            return None
         if api_token.last_used_at is None or now - api_token.last_used_at > timedelta(minutes=5):
             async with self._sessions.begin() as session:
                 await session.execute(

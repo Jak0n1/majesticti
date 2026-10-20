@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     # Swagger UI at /docs loads its scripts from a CDN without a CSP: off unless needed.
     api_docs: bool = False
     session_hours: int = Field(default=12, ge=1, le=24 * 30)  # idle timeout
+    # Longest life of a personal API token, days from its creation; it applies to tokens
+    # already issued too. 0 = no limit (tokens without an end date can then be created).
+    api_token_days: int = Field(default=365, ge=0, le=3650)
     database_url: str = "sqlite+aiosqlite:///./data/majesticti.db"
     log_level: str = "INFO"
 
