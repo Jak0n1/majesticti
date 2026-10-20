@@ -4,7 +4,16 @@ import logging
 import pytest
 
 from majesticti.config import Settings
-from majesticti.log import MASK, JsonFormatter, SecretMaskingFilter, setup_logging
+from majesticti.log import (
+    ACCESS_LOGGER,
+    MASK,
+    URL_LOGGERS,
+    AccessPathFilter,
+    JsonFormatter,
+    SecretMaskingFilter,
+    redact_path,
+    setup_logging,
+)
 
 OTX = "otx-secret-0123456789abcdef"
 
@@ -73,3 +82,51 @@ def test_setup_logging_installs_single_masked_handler() -> None:
     finally:
         root.handlers[:] = saved_handlers
         root.setLevel(saved_level)
+
+
+# --- indicators stay out of the log (a private check leaves no trace) ----------------------
+
+
+def test_redact_path() -> None:
+    assert redact_path("/api/v1/ioc/evil.ru") == f"/api/v1/ioc/{MASK}"
+    assert redact_path("/api/v1/ioc/hxxp%3A%2F%2Fevil.ru%2Fa?x=1") == f"/api/v1/ioc/{MASK}?{MASK}"
+    layer = "/api/v1/check/c1/navigator"
+    assert redact_path(f"{layer}?ioc=8.8.8.8") == f"{layer}?{MASK}"
+    assert redact_path("/reports?q=evil.ru") == f"/reports?{MASK}"
+    assert redact_path("/api/v1/check/c1") == "/api/v1/check/c1"  # ids are not indicators
+    assert redact_path("/static/app.css?v=0.7.2") == f"/static/app.css?{MASK}"
+
+
+def _access(path: str) -> logging.LogRecord:
+    # What uvicorn logs: '%s - "%s %s HTTP/%s" %d', (client, method, path, version, status).
+    return logging.LogRecord(
+        ACCESS_LOGGER, logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
+        ("10.0.0.5:5123", "GET", path, "1.1", 200), None,
+    )  # fmt: skip
+
+
+def test_access_filter_hides_indicators() -> None:
+    record = _access("/api/v1/ioc/a5a80891a1781515439afb2371a01bbf?x=8.8.8.8")
+    assert AccessPathFilter().filter(record)
+    message = record.getMessage()
+    assert message == f'10.0.0.5:5123 - "GET /api/v1/ioc/{MASK}?{MASK} HTTP/1.1" 200'
+    odd = logging.LogRecord(ACCESS_LOGGER, logging.INFO, __file__, 1, "plain", None, None)
+    assert AccessPathFilter().filter(odd) and odd.getMessage() == "plain"
+
+
+@pytest.mark.parametrize(
+    ("level", "url_level"), [("info", logging.WARNING), ("debug", logging.NOTSET)]
+)
+def test_setup_logging_quiets_request_urls(level: str, url_level: int) -> None:
+    root, access = logging.getLogger(), logging.getLogger(ACCESS_LOGGER)
+    saved = root.handlers[:], root.level, access.filters[:]
+    try:
+        setup_logging(level, [])
+        setup_logging(level, [])  # called once per app: filters do not pile up
+        assert [logging.getLogger(n).level for n in URL_LOGGERS] == [url_level, url_level]
+        assert sum(isinstance(f, AccessPathFilter) for f in access.filters) == 1
+    finally:
+        root.handlers[:], access.filters[:] = saved[0], saved[2]
+        root.setLevel(saved[1])
+        for name in URL_LOGGERS:
+            logging.getLogger(name).setLevel(logging.NOTSET)

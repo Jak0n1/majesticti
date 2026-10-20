@@ -1,11 +1,37 @@
-"""Logging setup: JSON lines to stdout with API keys scrubbed (TZ NF-S-2)."""
+"""Logging setup: JSON lines to stdout with API keys scrubbed (TZ NF-S-2).
+
+Indicators stay out of the log too, so a private check leaves no trace: the HTTP client logs every
+request URL (with the IOC in it) at INFO, and uvicorn's access log has the paths of the portal's
+own API (/api/v1/ioc/<IOC>, ?ioc=…, ?q=…).
+"""
 
 import json
 import logging
+import re
 from collections.abc import Iterable
 from datetime import UTC, datetime
 
 MASK = "***"
+# Libraries that log request URLs: quiet below WARNING unless the log level is DEBUG.
+URL_LOGGERS = ("httpx", "httpcore")
+ACCESS_LOGGER = "uvicorn.access"
+_IOC_PATH = re.compile(r"^(/api/v1/ioc/)[^?]+")
+
+
+def redact_path(path: str) -> str:
+    """'/api/v1/ioc/evil.ru' → '/api/v1/ioc/***'; any query string → '?***'."""
+    path, query = path.partition("?")[::2]
+    return _IOC_PATH.sub(r"\g<1>" + MASK, path) + (f"?{MASK}" if query else "")
+
+
+class AccessPathFilter(logging.Filter):
+    """uvicorn access records: args are (client, method, path with query, http version, status)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            record.args = (*args[:2], redact_path(args[2]), *args[3:])
+        return True
 
 
 class SecretMaskingFilter(logging.Filter):
@@ -53,3 +79,9 @@ def setup_logging(level: str, secrets: Iterable[str]) -> None:
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level.upper())
+    debug = root.level <= logging.DEBUG
+    for name in URL_LOGGERS:
+        logging.getLogger(name).setLevel(logging.NOTSET if debug else logging.WARNING)
+    access = logging.getLogger(ACCESS_LOGGER)
+    access.filters[:] = [f for f in access.filters if not isinstance(f, AccessPathFilter)]
+    access.addFilter(AccessPathFilter())
