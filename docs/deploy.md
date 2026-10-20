@@ -32,9 +32,52 @@ Docker ставить заранее не обязательно: если ег�
 | `otx.alienvault.com` :443 | AlienVault OTX |
 | `crt.sh` :443 | сертификаты доменов |
 | `internetdb.shodan.io` :443 | Shodan InternetDB |
-| `data.iana.org` и RDAP-серверы регистратур (`rdap.*`, разные хосты) :443 | RDAP |
+| `data.iana.org` и RDAP-серверы регистратур :443 — список ниже | RDAP |
 | `www.cisa.gov`, `epss.empiricalsecurity.com` :443 | справочники CVE (CISA KEV, FIRST EPSS) раз в сутки; без доступа портал берёт их из `/opt/majesticti/reference` (раздел 7) |
 | репозиторий Ubuntu (`archive.ubuntu.com` или ваше зеркало) | только если Docker ещё не установлен |
+
+**RDAP-серверы.** Портал раз в сутки берёт у `data.iana.org` списки серверов (RFC 9224) и спрашивает
+тот сервер, который IANA указала для зоны домена или диапазона адреса. Все хосты — HTTPS, порт 443.
+
+- **IP-адреса — все пять региональных регистратур:** `rdap.arin.net`, `rdap.db.ripe.net`,
+  `rdap.apnic.net`, `rdap.lacnic.net`, `rdap.afrinic.net`. Нужны все: регистратуры перенаправляют запрос
+  туда, где адрес числится сейчас (например, ARIN отвечает на запрос про 77.88.8.8 переадресацией на RIPE).
+- **Домены — сервер зависит от зоны.** Всего у IANA 379 серверов на 1203 зоны (список от 2026-09-30).
+  Серверы самых частых в индикаторах зон:
+
+| Зоны | Сервер |
+|---|---|
+| com, net | `rdap.verisign.com` |
+| org | `rdap.publicinterestregistry.org` |
+| info, pro, live и ещё около 450 зон | `rdap.identitydigital.services` |
+| xyz, icu, bond, cfd, sbs, lol и ещё около 90 зон | `rdap.centralnic.com` |
+| top | `rdap.zdnsgtld.com` |
+| online, site, store, fun | `rdap.radix.host` |
+| shop | `rdap.gmoregistry.net` |
+| app, dev | `pubapi.registry.google` |
+| uk | `rdap.nominet.uk` |
+| ua | `rdap.hostmaster.ua` |
+| biz | `rdap.nic.biz` |
+| cc | `tld-rdap.verisign.com` |
+| tv | `rdap.nic.tv` |
+| club, vip, win | `rdap.nic.club`, `rdap.nic.vip`, `rdap.nic.win` |
+| cloud, click, link | `rdap.registry.cloud`, `rdap.registry.click`, `rdap.uniregistry.net` |
+
+У зон .ru, .su, .рф, а также .io, .co, .me, .de, .eu, .cn, .kz, .by и .ws RDAP нет — для них портал никуда
+не ходит, правила не нужны (регистрация .ru — в карточке OpenTIP).
+
+Если сервер зоны не разрешён, карточка RDAP окажется в «Не ответили», на вердикт это не влияет. Узнать сервер
+нужной зоны или выгрузить весь список для сетевой команды можно с любой машины с интернетом:
+
+```bash
+# сервер одной зоны (здесь .top)
+curl -s https://data.iana.org/rdap/dns.json | python3 -c 'import json,sys,urllib.parse as u; z=sys.argv[1]; print(next((u.urlsplit(s[1][0]).hostname for s in json.load(sys.stdin)["services"] if z in s[0]), "нет RDAP"))' top
+# все серверы доменов, по одному в строке
+curl -s https://data.iana.org/rdap/dns.json | python3 -c 'import json,sys,urllib.parse as u; print(*sorted({u.urlsplit(s[1][0]).hostname for s in json.load(sys.stdin)["services"]}), sep="\n")'
+```
+
+Список у IANA меняется редко, но меняется: если сетевая команда разрешает по именам, проще всего выгрузить
+его целиком и обновлять раз в несколько месяцев.
 
 Docker Hub, PyPI и GitHub серверу не нужны: образы приложения и Caddy — внутри архива.
 
