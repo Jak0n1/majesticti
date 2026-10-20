@@ -141,7 +141,17 @@
     filter: { text: "", type: "", verdict: "" },
     sightings: new Map(),
     pendingFrame: 0,
+    seen: new Set(), // blocks already shown: they rise in once, not on every streamed update
+    lastVerdict: null,
   };
+
+  function fresh(node, key, delay) {
+    if (app.seen.has(key)) return node;
+    app.seen.add(key);
+    node.classList.add("enter");
+    if (delay) node.style.animationDelay = delay + "ms";
+    return node;
+  }
 
   function loadSources() {
     if (app.sources.size) return Promise.resolve();
@@ -184,6 +194,8 @@
     app.items = new Map();
     app.expanded = new Set();
     app.sightings = new Map();
+    app.seen = new Set();
+    app.lastVerdict = null;
     app.root.replaceChildren(h("div", { class: "panel empty", text: "Загрузка…" }));
     return loadSources()
       .then(function () { return api("/api/v1/check/" + encodeURIComponent(checkId)); })
@@ -261,7 +273,8 @@
     var single = state.iocs.length === 1;
     dom.progressBar = h("span");
     dom.progress = h("div", { class: "progress" }, dom.progressBar);
-    dom.status = h("span");
+    dom.statusText = h("span");
+    dom.status = h("span", { class: "status" }, h("span", { class: "dot" }), dom.statusText);
     dom.answers = h("span");
     dom.failed = h("div", { class: "alert danger", text: T.failed, hidden: true });
     // One IOC: its verdict heads the check panel; many: a title, the table follows.
@@ -293,7 +306,7 @@
       renderSkipped(state.skipped));
 
     dom.body = h("div");
-    app.root.replaceChildren(head, dom.body);
+    app.root.replaceChildren(fresh(head, "head"), dom.body);
     if (!state.iocs.length) {
       dom.mode = null;
       dom.body.append(h("div", { class: "panel empty", text: "Индикаторы не найдены во введённом тексте." }));
@@ -322,7 +335,8 @@
     var done = state.status !== "running";
     dom.progressBar.style.width = (expected ? (100 * state.received) / expected : 100) + "%";
     dom.progress.classList.toggle("done", done);
-    dom.status.textContent = state.status === "running" ? "идёт проверка…" : state.status === "failed" ? "прервана" : "готово";
+    dom.statusText.textContent = state.status === "running" ? "идёт проверка…" : state.status === "failed" ? "прервана" : "готово";
+    dom.status.classList.toggle("live", state.status === "running");
     dom.answers.textContent = "ответов источников: " + state.received + " из " + expected;
     dom.failed.hidden = state.status !== "failed";
   }
@@ -338,9 +352,13 @@
     var item = app.items.values().next().value;
     var a = item.aggregate;
     dom.hero.setAttribute("data-verdict", verdictGroup(item));
+    // A preliminary verdict that changes as answers arrive fades into the new one.
+    var changed = app.lastVerdict !== null && app.lastVerdict !== a.verdict;
+    app.lastVerdict = a.verdict;
     fill(dom.hero,
       h("div", null,
-        h("div", { class: "hero-verdict", text: T.agg[a.verdict] }),
+        h("div", { class: "eyebrow hero-eyebrow", text: "Сводный вердикт" }),
+        h("div", { class: "hero-verdict" + (changed ? " swap" : ""), text: T.agg[a.verdict] }),
         h("div", { class: "ioc-line" },
           h("span", { class: "ioc-value", text: item.defanged }),
           h("span", { class: "ioc-type", text: T.type[item.ioc.type] }))),
@@ -452,7 +470,9 @@
     var pending = pendingSources(item).sort(function (x, y) { return sourceTitle(x).localeCompare(sourceTitle(y)); });
 
     return h("div", { class: "results" },
-      found.length ? group("Есть данные: " + found.length, h("div", { class: "cards" }, found.map(renderCard))) : null,
+      found.length ? group("Есть данные: " + found.length, h("div", { class: "cards" }, found.map(function (r, i) {
+        return fresh(renderCard(r), "card:" + iocKey(r.ioc) + ":" + r.source, Math.min(i, 8) * 60);
+      }))) : null,
       renderAttack(item),
       pending.length ? group("Ждём ответа", h("div", { class: "quiet" }, pending.map(function (name) {
         return h("span", { class: "quiet-chip pending", text: sourceTitle(name) });
@@ -707,7 +727,7 @@
   function renderMultiShell() {
     var types = [];
     app.items.forEach(function (item) { if (types.indexOf(item.ioc.type) === -1) types.push(item.ioc.type); });
-    dom.chips = h("div", { class: "summary-chips" });
+    dom.chips = h("div", { class: "stat-row" });
     dom.search = h("input", { type: "text", placeholder: "Поиск по индикатору", "aria-label": "Поиск" });
     dom.search.addEventListener("input", function () { app.filter.text = dom.search.value.trim().toLowerCase(); renderRows(); });
     dom.type = h("select", { "aria-label": "Тип" },
@@ -747,11 +767,13 @@
     app.items.forEach(function (item) { counts[verdictGroup(item)] += 1; });
     var labels = { malicious: "Вредоносных", signals: "С сигналами", unknown: "Неизвестных", benign: "Чистых" };
     var classes = { malicious: "v-malicious", signals: "v-suspicious", unknown: "v-unknown", benign: "v-benign" };
-    fill(dom.chips, Object.keys(counts).filter(function (k) { return counts[k]; }).map(function (k) {
+    // All four counters stay in place (a zero is a fact too); a counter filters the table.
+    fill(dom.chips, Object.keys(counts).map(function (k) {
+      var pressed = app.filter.verdict === k;
       var chip = h("button", {
-        type: "button", class: "badge " + classes[k], text: labels[k] + ": " + counts[k],
-        "aria-pressed": app.filter.verdict === k ? "true" : "false",
-      });
+        type: "button", class: "stat " + classes[k], "aria-pressed": pressed ? "true" : "false",
+        disabled: !counts[k] && !pressed,
+      }, h("span", { class: "v", text: counts[k] }), h("span", { class: "k", text: labels[k] }));
       chip.addEventListener("click", function () {
         app.filter.verdict = app.filter.verdict === k ? "" : k;
         dom.verdict.value = app.filter.verdict;
@@ -812,22 +834,23 @@
         h("td", { class: "col-answers", text: item.results.size + (waiting ? " / " + (item.results.size + waiting) : "") }));
       function toggle() {
         if (app.expanded.has(key)) app.expanded.delete(key); else app.expanded.add(key);
+        app.seen.delete("detail:" + key); // opened again: rises in again
         renderRows();
       }
       row.addEventListener("click", toggle);
       row.addEventListener("keydown", function (event) {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
       });
-      rows.push(row);
+      rows.push(fresh(row, "row:" + key, Math.min(rows.length, 12) * 30));
       if (open) {
-        rows.push(h("tr", { class: "detail" },
+        rows.push(fresh(h("tr", { class: "detail" },
           h("td", { colspan: "5" },
             h("div", { class: "detail-head" },
               renderNotes(item),
               h("span", { class: "hero-copy" },
                 copyButton("Копировать", item.ioc.value),
                 copyButton("Копировать defang", item.defanged))),
-            renderResults(item))));
+            renderResults(item))), "detail:" + key));
       }
     });
     if (!rows.length) {
@@ -848,8 +871,7 @@
   function startCheck(body) {
     return api("/api/v1/check", { method: "POST", body: body }).then(function (created) {
       var recent = document.getElementById("recent");
-      if (recent) recent.hidden = true;
-      history.pushState({ checkId: created.check_id }, "", "/check/" + created.check_id);
+      if (recent) recent.hidden = true;      history.pushState({ checkId: created.check_id }, "", "/check/" + created.check_id);
       return openCheck(created.check_id);
     });
   }

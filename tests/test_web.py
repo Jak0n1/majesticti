@@ -36,7 +36,7 @@ async def test_pages_render_with_security_headers(tmp_path: Path) -> None:
             assert "http" not in csp  # no external origins (F-UI-9)
             assert page.headers["x-frame-options"] == "DENY"
             assert page.headers["referrer-policy"] == "same-origin"
-        for asset in ("app.js", "theme.js", "app.css", "favicon.svg"):
+        for asset in ("app.js", "theme.js", "ui.js", "app.css", "favicon.svg"):
             assert (await api.get(f"/static/{asset}")).status_code == 200
         api_response = await api.get("/api/v1/health")
         assert "content-security-policy" in api_response.headers
@@ -129,10 +129,11 @@ async def test_settings_page_shows_status_not_keys(tmp_path: Path) -> None:
 
 
 def test_frontend_never_builds_html_from_data() -> None:
-    """NF-S-5 guard: app.js inserts data as text only; no external resources (F-UI-9)."""
-    script = WEB.joinpath("static/app.js").read_text(encoding="utf-8")
-    for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
-        assert sink not in script, sink
+    """NF-S-5 guard: scripts insert data as text only; no external resources (F-UI-9)."""
+    for name in ("app.js", "ui.js"):
+        script = WEB.joinpath("static", name).read_text(encoding="utf-8")
+        for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+            assert sink not in script, (name, sink)
     for path in ("templates/base.html", "templates/index.html", "static/app.css"):
         text = WEB.joinpath(path).read_text(encoding="utf-8")
         assert not re.search(r"""(src|href)=["']https?://|url\(\s*["']?https?://|@import""", text)
@@ -143,6 +144,21 @@ async def test_static_is_served_from_the_package(tmp_path: Path) -> None:
         js = await api.get("/static/app.js")
     assert js.headers["content-type"].startswith(("text/javascript", "application/javascript"))
     assert "openCheck" in js.text
+
+
+async def test_fonts_are_local(tmp_path: Path) -> None:
+    """Golos Text and IBM Plex Mono ship with the package (F-UI-9), with their OFL licences."""
+    css = WEB.joinpath("static/app.css").read_text(encoding="utf-8")
+    fonts = re.findall(r'url\("(fonts/[^"]+\.woff2)"\)', css)
+    assert len(fonts) == 8
+    for name in ("OFL-golos-text.txt", "OFL-ibm-plex-mono.txt"):
+        assert "SIL Open Font License" in WEB.joinpath("static/fonts", name).read_text("utf-8")
+    async with client_for(tmp_path) as api:
+        for font in fonts:
+            response = await api.get(f"/static/{font}")
+            assert response.status_code == 200, font
+            assert response.headers["content-type"] == "font/woff2"
+            assert response.content[:4] == b"wOF2"
 
 
 async def _raw_post(

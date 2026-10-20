@@ -269,3 +269,7 @@ MITRE ATT&CK® — товарный знак The MITRE Corporation. Справо
 по [условиям использования ATT&CK](https://attack.mitre.org/resources/legal-and-branding/terms-of-use/):
 © 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE
 Corporation.
+
+Шрифты интерфейса — [Golos Text](https://github.com/googlefonts/golos-text) и
+[IBM Plex Mono](https://github.com/IBM/plex) — распространяются по SIL Open Font License 1.1; тексты
+лицензий лежат рядом со шрифтами в `majesticti/web/static/fonts/`.

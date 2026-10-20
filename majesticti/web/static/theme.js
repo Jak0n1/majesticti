@@ -18,7 +18,12 @@
     if (!button) return;
     button.addEventListener("click", function () {
       var next = current() === "dark" ? "light" : "dark";
+      // Switch at once: transitions would paint half-faded frames of both themes.
+      root.classList.add("theme-switching");
       root.dataset.theme = next;
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () { root.classList.remove("theme-switching"); });
+      });
       try { localStorage.setItem(KEY, next); } catch (e) { /* not persisted */ }
     });
   });

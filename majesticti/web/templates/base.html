@@ -8,12 +8,18 @@
   <link rel="icon" href="{{ url_for('static', path='favicon.svg') }}" type="image/svg+xml">
   <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v={{ version }}">
   <script src="{{ url_for('static', path='theme.js') }}?v={{ version }}"></script>
+  <script src="{{ url_for('static', path='ui.js') }}?v={{ version }}" defer></script>
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="/">
-      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v6c0 5 3.8 9.3 9 10 5.2-.7 9-5 9-10V6l-9-4Zm0 5.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 0 1 0-9.6Zm0 2.3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg>
-      <span>Majestic<b>TI</b></span>
+      <span class="brand-logo">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 3 6v6c0 5 3.8 9.3 9 10 5.2-.7 9-5 9-10V6l-9-4Zm0 5.2a4.8 4.8 0 1 1 0 9.6 4.8 4.8 0 0 1 0-9.6Zm0 2.3a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z"/></svg>
+      </span>
+      <span class="brand-txt">
+        <strong>Majestic<b>TI</b></strong>
+        <small>Threat Intel</small>
+      </span>
     </a>
     <nav class="nav">
       {% if user or not auth_enabled %}
@@ -42,7 +48,8 @@
     {% block content %}{% endblock %}
   </main>
   <footer class="footer">
-    MajesticTI {{ version }} · пассивные проверки: индикатор видят только владельцы источников
+    <span>MajesticTI {{ version }}</span>
+    <span>пассивные проверки: индикатор видят только владельцы источников</span>
   </footer>
   {% block scripts %}{% endblock %}
 </body>

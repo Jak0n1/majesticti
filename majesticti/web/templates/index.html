@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% set active = 'check' %}
 {% block content %}
-<section class="panel input-panel" id="input-panel" {% if check_id %}hidden{% endif %}>
+<section class="input-panel" id="input-panel" {% if check_id %}hidden{% endif %}>
+  <div class="panel">
   <form id="check-form" autocomplete="off">
     <label class="visually-hidden" for="input">Индикаторы</label>
     <textarea id="input" name="input" rows="7" spellcheck="false" required
@@ -20,6 +21,7 @@
     </div>
     <p class="form-error" id="form-error" role="alert" hidden></p>
   </form>
+  </div>
 </section>
 
 <section id="result" data-check-id="{{ check_id or '' }}" aria-live="polite"></section>
