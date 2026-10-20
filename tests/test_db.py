@@ -98,6 +98,26 @@ async def test_sql_cache_roundtrip_and_expiry(sessions: Sessions) -> None:
     assert await cache.purge_expired() == 1
 
 
+async def test_sql_cache_concurrent_writes(sessions: Sessions) -> None:
+    """Two checks of one IOC finish together: both store the answer, neither fails."""
+    cache = SqlCache(sessions, clock=lambda: T0)
+    src = make_connector("otx")
+    iocs = [Ioc(value=f"c2-{i}.example.com", type=IocType.DOMAIN) for i in range(10)]
+    for ioc in iocs:  # a fresh key each time: both writers find no row and insert
+        result = src.result(ioc, SourceVerdict.SUSPICIOUS, summary="pulse")
+        await asyncio.gather(
+            cache.set(result, timedelta(hours=1)), cache.set(result, timedelta(hours=1))
+        )
+    for ioc in iocs:
+        assert await cache.get("otx", ioc) is not None
+    # A later write replaces both the answer and its expiry.
+    result = src.result(DOMAIN, SourceVerdict.SUSPICIOUS, summary="old")
+    await cache.set(result, timedelta(hours=1))
+    await cache.set(result.model_copy(update={"summary": "fresh"}), timedelta(hours=3))
+    later = await SqlCache(sessions, clock=lambda: T0 + timedelta(hours=2)).get("otx", DOMAIN)
+    assert later is not None and later.summary == "fresh"
+
+
 # --- Quota -----------------------------------------------------------------------------------
 
 

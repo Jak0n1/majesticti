@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel
 from sqlalchemy import Select, delete, exists, func, insert, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from majesticti.core.cache import utcnow
@@ -54,14 +55,16 @@ class SqlCache:
         return result.model_copy(update={"from_cache": True, "latency_ms": 0})
 
     async def set(self, result: SourceResult, ttl: timedelta) -> None:
+        # One statement, not read-then-insert: two checks of the same IOC finishing together
+        # must both succeed (the later answer wins), not fail on the primary key.
+        row = {"payload": _dump(result), "expires_at": self._clock() + ttl}
+        upsert = sqlite_insert(CacheEntry).values(
+            source=result.source, ioc_type=result.ioc.type.value, ioc_value=result.ioc.value, **row
+        )
         async with self._sessions.begin() as session:
-            await session.merge(
-                CacheEntry(
-                    source=result.source,
-                    ioc_type=result.ioc.type.value,
-                    ioc_value=result.ioc.value,
-                    payload=_dump(result),
-                    expires_at=self._clock() + ttl,
+            await session.execute(
+                upsert.on_conflict_do_update(
+                    index_elements=["source", "ioc_type", "ioc_value"], set_=row
                 )
             )
 
