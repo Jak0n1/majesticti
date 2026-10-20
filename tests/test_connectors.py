@@ -499,6 +499,27 @@ def test_opentip_registration() -> None:
     assert "зарегистрирован" not in hashed.summary
 
 
+def test_opentip_registration_odd_shapes() -> None:
+    """Undocumented shapes are dropped instead of failing the card or splitting strings."""
+    c = frozen(OpenTipConnector(api_key=KEY))
+    data = {
+        "Zone": "Grey",
+        "DomainWhoIsInfo": {
+            "Created": "not a date",
+            "Registrar": "R01-RU",
+            "NameServers": "ns1.example.ru",
+            "DomainStatus": [None, "registered", 5],
+        },
+    }
+    result = c.parse(ioc("example.ru", IocType.DOMAIN), data)
+    assert result.verdict is SourceVerdict.UNRATED and result.summary == "Серая зона"
+    assert result.details["registrar"] is None and result.details["registered"] is None
+    assert result.details["nameservers"] == ["ns1.example.ru"]
+    assert result.details["domain_status"] == ["registered"]
+    data["DomainWhoIsInfo"] = ["unexpected"]
+    assert c.parse(ioc("example.ru", IocType.DOMAIN), data).details["nameservers"] == []
+
+
 def test_opentip_green_does_not_override_threatfox() -> None:
     """Real case: a fresh ClearFake domain is Green in OpenTIP and malicious in ThreatFox."""
     domain = ioc(TF_DOMAIN, IocType.DOMAIN)

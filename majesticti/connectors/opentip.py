@@ -61,6 +61,18 @@ def _msk_date(value: object) -> datetime | None:
     return parsed.astimezone(_MSK) if parsed else None
 
 
+def _field(obj: object, key: str) -> str | None:
+    """`obj[key]` as a non-empty string; None when the shape is not what OpenTIP documents."""
+    value = obj.get(key) if isinstance(obj, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+def _strings(value: object) -> list[str]:
+    """A list of strings; a lone string is one item, any other shape is dropped."""
+    items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return [v for v in items if isinstance(v, str) and v]
+
+
 def _category(value: object) -> str:
     """CATEGORY_INFORMATION_TECHNOLOGIES → information technologies."""
     return str(value).removeprefix("CATEGORY_").replace("_", " ").lower()
@@ -131,7 +143,7 @@ class OpenTipConnector(ApiConnector):
             summary += " · " + ", ".join(categories)
         whois = next((v for k in _WHOIS_KEYS if isinstance(v := data.get(k), dict)), {})
         created, expires = _msk_date(whois.get("Created")), _msk_date(whois.get("Expires"))
-        registrar = (whois.get("Registrar") or {}).get("Info")
+        registrar = _field(whois.get("Registrar"), "Info")
         if created or registrar:
             summary += f" · зарегистрирован {short_date(created)} · регистратор {registrar or '—'}"
         return self.result(
@@ -146,8 +158,8 @@ class OpenTipConnector(ApiConnector):
                 "registered": short_date(created) if created else None,
                 "expires": short_date(expires) if expires else None,
                 "registrar": registrar,
-                "nameservers": [str(ns).lower() for ns in whois.get("NameServers") or []],
-                "domain_status": whois.get("DomainStatus") or [],
+                "nameservers": [ns.lower() for ns in _strings(whois.get("NameServers"))],
+                "domain_status": _strings(whois.get("DomainStatus")),
                 "general": general,
             },
             tags=([tag] if tag else []) + domain_tags(self.now(), created, expires),
