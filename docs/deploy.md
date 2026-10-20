@@ -202,9 +202,9 @@ sudo majesticti restart
 `MTI_DATABASE_URL`, `MTI_ALLOWED_HOSTS`, `MTI_TRUSTED_PROXIES`, `MTI_TLS`, `MTI_REFERENCE_DIR`, `COMPOSE_FILE` и
 `COMPOSE_PROJECT_NAME` задают compose и установщик — их не меняйте.
 
-**Справочники CVE.** У CVE хоста (от Shodan) портал показывает, эксплуатируется ли уязвимость в атаках
-(CISA KEV) и насколько вероятна эксплуатация в ближайшие 30 дней (FIRST EPSS). Справочники лежат в базе
-портала и обновляются сами:
+**Справочники.** У CVE хоста (от Shodan) портал показывает, эксплуатируется ли уязвимость в атаках
+(CISA KEV) и насколько вероятна эксплуатация в ближайшие 30 дней (FIRST EPSS), а у семейств вредоносов —
+их техники MITRE ATT&CK. Справочники лежат в базе портала; KEV и EPSS обновляются сами:
 
 - снимок на дату сборки приходит в архиве и кладётся в `/opt/majesticti/reference` — метрики есть сразу
   после установки или обновления, даже без интернета;
@@ -215,8 +215,15 @@ sudo majesticti restart
   - `known_exploited_vulnerabilities.json` — https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json
   - `epss_scores-current.csv.gz` — https://epss.empiricalsecurity.com/epss_scores-current.csv.gz
 
+**MITRE ATT&CK** портал не скачивает (выходит примерно два раза в год, доступ к GitHub серверу не нужен):
+снимок приходит в архиве, новую версию кладут вручную. Скачайте на рабочей машине
+`enterprise-attack.json` из https://github.com/mitre-attack/attack-stix-data (папка `enterprise-attack`; файл
+с номером версии, например `enterprise-attack-20.0.json`, переименуйте) и скопируйте в
+`/opt/majesticti/reference/enterprise-attack.json`. Разбор новой версии (около 55 МБ) занимает пару секунд и
+один раз требует около 400 МБ памяти.
+
 Файл заменяет загруженный справочник, только если он новее. Что загружено и откуда — страница «Источники»,
-блок «Справочники CVE», или `GET /api/v1/reference`. На сервере без интернета поставьте
+блок «Справочники», или `GET /api/v1/reference`. На сервере без интернета поставьте
 `MTI_REFERENCE_UPDATE=false`, чтобы в журнале не было предупреждений о неудачной загрузке.
 
 ## 8. Обновление
@@ -259,7 +266,7 @@ sudo majesticti restore /opt/majesticti/backups/majesticti-2026-10-19-033012.db
 | `/opt/majesticti/.env` | настройки и ключи источников (`600`, `root`) |
 | `/opt/majesticti/deploy/certs/` | сертификат и ключ корпоративного CA |
 | `/opt/majesticti/backups/` | резервные копии базы (`700`, `root`) |
-| `/opt/majesticti/reference/` | справочники CVE: снимок из архива или файлы, положенные вручную |
+| `/opt/majesticti/reference/` | справочники (CISA KEV, FIRST EPSS, MITRE ATT&CK): снимок из архива или файлы, положенные вручную |
 | `/opt/majesticti/docker-compose*.yml`, `deploy/Caddyfile` | схема запуска — заменяется при обновлении, не правьте |
 | `/usr/local/bin/majesticti` | команда управления (`majesticti help`) |
 | `/etc/systemd/system/majesticti-backup.{service,timer}` | ежедневная копия базы |
@@ -295,7 +302,8 @@ sudo majesticti restore /opt/majesticti/backups/majesticti-2026-10-19-033012.db
 | В карточках источников «Сетевая ошибка» / «Таймаут» у части источников | эти хосты недоступны из вашей сети — откройте их (шаг 1) или выключите источник: `MTI_DISABLED_SOURCES='otx,crtsh'` |
 | RDAP для .ru — «Для этой зоны нет RDAP» | так и должно быть: у .ru/.su/.рф нет RDAP, а WHOIS (TCP 43) портал не использует. Дата регистрации и регистратор — в карточке Kaspersky OpenTIP (нужен `MTI_OPENTIP_KEY`) |
 | В журнале `reference … download failed` | нет доступа к `www.cisa.gov` / `epss.empiricalsecurity.com`: метрики CVE берутся из снимка в архиве. Поставьте `MTI_REFERENCE_UPDATE=false` или откройте доступ (раздел 7) |
-| У CVE нет меток KEV и EPSS | справочники ещё не загружены — страница «Источники», блок «Справочники CVE» (раздел 7) |
+| У CVE нет меток KEV и EPSS | справочники ещё не загружены — страница «Источники», блок «Справочники» (раздел 7) |
+| Нет блока «MITRE ATT&CK» у вредоноса | справочник ATT&CK не загружен (страница «Источники», раздел 7) или источники не назвали семейство, которое есть в ATT&CK (например, XWorm и StealC там пока нет) |
 | Источник «временно недоступен» | после трёх сбоев подряд источник пропускается на 5 минут — само пройдёт |
 | «Ключ API отклонён» | ключ в `.env` неверный или отозван; после правки — `sudo majesticti restart` |
 | Скрипт получает 401 | нужен заголовок `Authorization: Bearer mti_…` (токен из «Профиля») |

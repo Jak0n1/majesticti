@@ -1,12 +1,14 @@
-"""CVE reference data: CISA KEV and FIRST EPSS in the local database (in the spirit of TZ §5.3).
+"""Reference data in the local database (in the spirit of TZ §5.3): CISA KEV, FIRST EPSS, ATT&CK.
 
 Enriches the CVEs sources return (Shodan): is it exploited in the wild (KEV), how likely is
-exploitation in the next 30 days (EPSS). Context for the analyst, never part of a verdict.
+exploitation in the next 30 days (EPSS); and the malware families they name with MITRE ATT&CK
+techniques (majesticti/attack.py). Context for the analyst, never part of a verdict.
 
 Refreshed at startup and then every few hours, from two places:
 - files in MTI_REFERENCE_DIR — the offline bundle ships a snapshot there, and an administrator of a
   server without internet can drop newer files in;
-- the internet, once a day, unless MTI_REFERENCE_UPDATE=false.
+- the internet, once a day, unless MTI_REFERENCE_UPDATE=false (KEV and EPSS only: ATT&CK comes
+  with the bundle or by hand).
 A feed is replaced only by a newer version of itself (each feed carries its own date).
 """
 
@@ -22,6 +24,7 @@ from pathlib import Path
 
 import httpx
 
+from majesticti.attack import ATTACK_FILE, AttackDataError, parse_attack, peek_attack
 from majesticti.core.cache import utcnow
 from majesticti.db.repo import FeedState, ReferenceRepo
 
@@ -30,10 +33,13 @@ logger = logging.getLogger(__name__)
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 # Redirects to the dated file (epss_scores-YYYY-MM-DD.csv.gz).
 EPSS_URL = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
+# For packaging/build.sh only: the server never downloads ATT&CK.
+ATTACK_URL = "https://raw.githubusercontent.com/mitre-attack/attack-stix-data/master/enterprise-attack/enterprise-attack.json"
 DOWNLOAD_EVERY = timedelta(hours=20)
 DOWNLOAD_TIMEOUT = 120.0
 INTERVAL = 6 * 3600.0
-MAX_BYTES = 64 * 1024 * 1024  # EPSS is ~3 MB gzipped, ~12 MB plain; anything far larger is wrong
+# EPSS is ~12 MB plain, ATT&CK ~55 MB (and growing); anything far larger is wrong.
+MAX_BYTES = 256 * 1024 * 1024
 _CVE = re.compile(r"CVE-\d{4}-\d{4,}")
 
 Rows = list[dict[str, object]]
@@ -108,6 +114,20 @@ def parse_epss(data: bytes) -> tuple[str, Rows]:
     return version, rows
 
 
+def _parse_attack(data: bytes) -> tuple[str, Rows]:
+    try:
+        return parse_attack(_unpack(data))
+    except (AttackDataError, UnicodeDecodeError) as exc:
+        raise ReferenceDataError(str(exc)) from exc
+
+
+def _peek_attack(path: Path) -> str:
+    try:
+        return peek_attack(path) or _parse_attack(path.read_bytes())[0]
+    except AttackDataError as exc:
+        raise ReferenceDataError(str(exc)) from exc
+
+
 def _peek_epss(path: Path) -> str:
     """The date of an EPSS file from its first line, without reading 390k rows."""
     with path.open("rb") as raw:
@@ -126,6 +146,7 @@ class Feed:
     filename: str
     parse: Callable[[bytes], tuple[str, Rows]]
     peek: Callable[[Path], str]
+    download: bool = True  # False: only from MTI_REFERENCE_DIR
 
 
 FEEDS: Sequence[Feed] = (
@@ -133,6 +154,7 @@ FEEDS: Sequence[Feed] = (
     Feed("kev", KEV_URL, "known_exploited_vulnerabilities.json", parse_kev,
          lambda path: parse_kev(path.read_bytes())[0]),
     Feed("epss", EPSS_URL, "epss_scores-current.csv.gz", parse_epss, _peek_epss),
+    Feed("attack", ATTACK_URL, ATTACK_FILE, _parse_attack, _peek_attack, download=False),
 )  # fmt: skip
 
 
@@ -185,7 +207,8 @@ async def refresh(
         if directory is not None:
             await _from_file(repo, feed, directory)
         state = (await repo.feeds()).get(feed.name)
-        if download and (state is None or clock() - state.checked_at >= DOWNLOAD_EVERY):
+        due = state is None or clock() - state.checked_at >= DOWNLOAD_EVERY
+        if download and feed.download and due:
             await _download(repo, feed, client)
 
 

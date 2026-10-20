@@ -19,7 +19,7 @@ services:
       # These override MTI_HOST / MTI_DATABASE_URL from .env.
       MTI_HOST: 0.0.0.0
       MTI_DATABASE_URL: sqlite+aiosqlite:////app/data/majesticti.db
-      # CVE reference data (CISA KEV, FIRST EPSS): files in ./reference are loaded when newer.
+      # Reference data (CISA KEV, FIRST EPSS, MITRE ATT&CK): files in ./reference are loaded when newer.
       MTI_REFERENCE_DIR: /app/reference
       # Your allowlist (TZ F-VD-8): uncomment together with the volume below.
       # MTI_ALLOWLIST_PATH: /app/allowlist.yaml

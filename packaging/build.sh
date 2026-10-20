@@ -50,10 +50,12 @@ for image in "${images[@]}"; do
 	got=$(docker image inspect -f '{{.Architecture}}' "$image")
 	[[ $got == "$arch" ]] || { echo "$image: $got вместо $arch" >&2; exit 1; }
 done
-# CVE reference data on the day of the build: an offline server has KEV and EPSS right away.
-# URLs come from the app itself; without them the bundle still works (the server downloads them).
+# Reference data on the day of the build: an offline server has KEV, EPSS and ATT&CK right away.
+# URLs come from the app itself; without them the bundle still works (the server downloads KEV and
+# EPSS; ATT&CK can be put into /opt/majesticti/reference by hand).
 mkdir -p "$files/reference"
-for feed in KEV:known_exploited_vulnerabilities.json EPSS:epss_scores-current.csv.gz; do
+for feed in KEV:known_exploited_vulnerabilities.json EPSS:epss_scores-current.csv.gz \
+	ATTACK:enterprise-attack.json; do
 	url=$(sed -n "s/^${feed%%:*}_URL = \"\(.*\)\"$/\1/p" majesticti/reference.py)
 	curl -fsSL --retry 3 --max-time 180 -o "$files/reference/${feed#*:}" "$url" ||
 		{ echo "⚠ ${feed%%:*}: не скачан, архив будет без снимка" >&2; rm -f "$files/reference/${feed#*:}"; }

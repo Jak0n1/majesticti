@@ -394,6 +394,32 @@ input[type="date"] { padding: 7px 10px; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
+/* --- MITRE ATT&CK: techniques by tactic ----------------------------------------------- */
+
+.attack { display: grid; gap: 10px; }
+.attack > summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.attack[open] > summary { margin-bottom: 2px; }
+.attack-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 13px; }
+.attack-head a:not(.btn) { color: var(--text); }
+.attack-head .btn { margin-left: auto; }
+.attack-legend { display: inline-flex; flex-wrap: wrap; gap: 10px; color: var(--muted); font-size: 12px; }
+.attack-legend .key::before {
+  content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px;
+  background: var(--tone); border: 1px solid var(--tone-border);
+}
+.attack-matrix { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.tactic { min-width: 0; }
+.tactic-name { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+.tactic ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.tactic li {
+  font-size: 12px; padding: 2px 6px; border-radius: var(--radius-small); overflow-wrap: anywhere;
+  background: var(--tone); border: 1px solid var(--tone-border);
+}
+.tactic li a { color: var(--text); text-decoration: none; }
+.tactic li a:hover { text-decoration: underline; }
+.observed { --tone: var(--suspicious-bg); --tone-border: var(--suspicious); }
+.profile { --tone: var(--surface-2); --tone-border: var(--border); }
+
 .empty { color: var(--muted); padding: 20px 0; text-align: center; }
 
 @media (max-width: 640px) {
@@ -401,6 +427,7 @@ input[type="date"] { padding: 7px 10px; }
   .hero-verdict { font-size: 26px; }
   .ioc-value { font-size: 17px; }
   .cards { grid-template-columns: 1fr; }
+  .attack-head .btn { margin-left: 0; }
   .topbar { gap: 4px; }
   /* Only the mark on phones; the name stays for screen readers. */
   .brand span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

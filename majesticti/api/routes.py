@@ -9,7 +9,7 @@ from sqlalchemy import text
 
 from majesticti import __version__
 from majesticti.api.deps import AppContext, Ctx, User, require_user
-from majesticti.api.export import to_csv, to_json, to_markdown
+from majesticti.api.export import to_csv, to_json, to_markdown, to_navigator
 from majesticti.api.runs import CheckRun
 from majesticti.api.schemas import (
     CheckCreated,
@@ -25,6 +25,7 @@ from majesticti.api.schemas import (
     SourceInfo,
     StreamDone,
 )
+from majesticti.attack import family_names
 from majesticti.auth import CurrentUser
 from majesticti.connectors import discover
 from majesticti.core.extract import defang, extract
@@ -141,11 +142,17 @@ def _check_state(ctx: AppContext, check: CheckRun | CheckRecord) -> CheckState:
     return _run_state(ctx, check) if isinstance(check, CheckRun) else _record_state(ctx, check)
 
 
-async def _with_cve_info(ctx: AppContext, state: CheckState) -> CheckState:
-    """Reference data is looked up on every read, so an old check shows today's KEV and EPSS."""
-    cves = {c for item in state.iocs for r in item.results for c in r.cves}
+async def _with_reference(ctx: AppContext, state: CheckState) -> CheckState:
+    """Reference data is looked up on every read, so an old check shows today's KEV, EPSS and
+    ATT&CK."""
+    results = [r for item in state.iocs for r in item.results]
+    cves = {c for r in results for c in r.cves}
     if cves:
         state.cve_info = await ctx.reference.lookup(cves)
+    families = family_names(results)
+    techniques = {t.id for r in results for t in r.techniques}
+    if families or techniques:
+        state.attack = await ctx.reference.attack(families, techniques)
     return state
 
 
@@ -194,7 +201,7 @@ async def start_check(body: CheckRequest, ctx: Ctx, user: User) -> CheckCreated:
 @router.get("/check/{check_id}")
 async def get_check(check: FoundCheck, ctx: Ctx) -> CheckState:
     """Current state: every answer received so far, grouped by IOC, with aggregates."""
-    return await _with_cve_info(ctx, _check_state(ctx, check))
+    return await _with_reference(ctx, _check_state(ctx, check))
 
 
 @router.get("/check/{check_id}/stream", response_class=EventSourceResponse)
@@ -237,7 +244,7 @@ async def export_check(
     ctx: Ctx,
     fmt: Annotated[Literal["csv", "json", "md"], Query(alias="format")] = "csv",
 ) -> Response:
-    state = await _with_cve_info(ctx, _check_state(ctx, check))
+    state = await _with_reference(ctx, _check_state(ctx, check))
     filename = f"majesticti-{state.id[:8]}.{fmt}"
     if fmt == "csv":
         content, media = to_csv(state), "text/csv; charset=utf-8"
@@ -253,9 +260,34 @@ async def export_check(
     )
 
 
+@router.get("/check/{check_id}/navigator")
+async def navigator_layer(
+    check: FoundCheck,
+    ctx: Ctx,
+    ioc: Annotated[str | None, Query(description="one IOC of the check; all when omitted")] = None,
+) -> Response:
+    """A layer for MITRE ATT&CK Navigator: the techniques sources tie to the IOC and those of
+    the families they name. Built on request and never stored, so private checks stay private."""
+    state = await _with_reference(ctx, _check_state(ctx, check))
+    items = [item for item in state.iocs if ioc is None or item.ioc.value == ioc]
+    if not items:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Индикатор не найден в проверке")
+    layer = to_navigator(state, items)
+    if layer is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Нет техник MITRE ATT&CK")
+    return Response(
+        layer,
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="majesticti-{state.id[:8]}-attack.json"'
+        },
+    )
+
+
 @router.get("/reference")
 async def reference_feeds(ctx: Ctx) -> list[FeedState]:
-    """CVE reference data the portal has: CISA KEV and FIRST EPSS versions, where from, when."""
+    """Reference data the portal has: CISA KEV, FIRST EPSS and MITRE ATT&CK versions, where
+    from, when."""
     return list((await ctx.reference.feeds()).values())
 
 

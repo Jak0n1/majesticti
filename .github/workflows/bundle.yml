@@ -65,15 +65,16 @@ jobs:
             --data-urlencode "username=boss" --data-urlencode "password=$PASS" --data "next=/"
           grep -i '^set-cookie: __Host-mti_session=.*secure' headers.txt
           $C -b jar.txt https://ti.test/api/v1/sources | grep -q '"name"'
-          # CVE reference data loaded from the bundled snapshot (in the background at startup)
+          # Reference data loaded from the bundled snapshot (in the background at startup)
           test -s /opt/majesticti/reference/known_exploited_vulnerabilities.json
+          test -s /opt/majesticti/reference/enterprise-attack.json
           for _ in $(seq 30); do
             loaded=$($C -b jar.txt https://ti.test/api/v1/reference \
               | python3 -c 'import json,sys; print(sum(f["origin"].startswith("файл") for f in json.load(sys.stdin)))')
-            [ "$loaded" = 2 ] && break
+            [ "$loaded" = 3 ] && break
             sleep 2
           done
-          test "$loaded" = 2
+          test "$loaded" = 3
           systemctl is-enabled majesticti-backup.timer
           sudo majesticti status
 

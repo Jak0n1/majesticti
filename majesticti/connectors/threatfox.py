@@ -86,6 +86,15 @@ class ThreatFoxConnector(AbuseChConnector):
                 "entries": len(entries),
             },
             tags=sorted({t for e in entries for t in (e.get("tags") or [])}),
+            # "Agent Tesla" and Malpedia's "win.agent_tesla": either may match ATT&CK.
+            families=sorted(
+                {
+                    str(n)
+                    for e in entries
+                    for n in (e.get("malware_printable"), e.get("malware"))
+                    if n
+                }
+            ),
             # For a hash, the network IOCs (C2…) linked to the sample.
             related=[
                 RelatedObject(

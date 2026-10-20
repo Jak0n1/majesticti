@@ -116,6 +116,9 @@ class SourceResult(BaseModel):
     sandboxes: list[SandboxReport] = Field(default_factory=list)
     techniques: list[AttackTechnique] = Field(default_factory=list)
     cves: list[str] = Field(default_factory=list)  # CVE-2024-3400
+    # Malware families as the source names them ("AgentTesla", "win.agent_tesla"): matched
+    # against MITRE ATT&CK software (majesticti/attack.py).
+    families: list[str] = Field(default_factory=list)
     evidence_url: str | None = None
     fetched_at: datetime
     from_cache: bool = False
@@ -151,3 +154,35 @@ class CveInfo(BaseModel):
     kev_name: str | None = None
     epss: float | None = None  # probability of exploitation in the next 30 days, 0..1
     epss_percentile: float | None = None
+
+
+class AttackTactic(BaseModel):
+    id: str  # TA0006
+    shortname: str  # credential-access
+    name: str
+
+
+class AttackTechniqueInfo(BaseModel):
+    id: str  # T1059.001
+    name: str
+    tactics: list[str]  # tactic shortnames
+
+
+class AttackFamily(BaseModel):
+    """What ATT&CK attributes to a malware family or tool: its profile, not this sample's doing."""
+
+    id: str  # S0331
+    name: str
+    aliases: list[str] = Field(default_factory=list)
+    techniques: list[str] = Field(default_factory=list)
+
+
+class AttackInfo(BaseModel):
+    """MITRE ATT&CK for the families and techniques of a check. Context, never a verdict."""
+
+    version: str  # "2026-10-13 v20.0"
+    tactics: list[AttackTactic]  # matrix order
+    families: dict[str, AttackFamily] = Field(
+        default_factory=dict, description="family name as a source wrote it → ATT&CK software"
+    )
+    techniques: dict[str, AttackTechniqueInfo] = Field(default_factory=dict)

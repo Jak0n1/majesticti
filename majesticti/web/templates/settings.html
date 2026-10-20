@@ -35,13 +35,13 @@
   </div>
 </section>
 <section class="panel">
-  <h2>Справочники CVE</h2>
-  <p class="muted">Показывают у CVE хоста, эксплуатируется ли уязвимость в атаках и насколько вероятна эксплуатация.
-    {% if settings.reference_update %}Скачиваются раз в сутки{% else %}Не скачиваются (MTI_REFERENCE_UPDATE=false){% endif %}{% if settings.reference_dir %}; файлы новее имеющихся берутся из <code>{{ settings.reference_dir }}</code>{% endif %}.</p>
+  <h2>Справочники</h2>
+  <p class="muted">Показывают у CVE хоста, эксплуатируется ли уязвимость в атаках и насколько вероятна эксплуатация, а у семейств вредоносов — их техники MITRE ATT&amp;CK.
+    CVE: {% if settings.reference_update %}скачиваются раз в сутки{% else %}не скачиваются (MTI_REFERENCE_UPDATE=false){% endif %}; ATT&amp;CK приходит с архивом или кладётся вручную{% if settings.reference_dir %}; файлы новее имеющихся берутся из <code>{{ settings.reference_dir }}</code>{% endif %}.</p>
   <dl class="kv">
-    {% for name, title in [('kev', 'CISA KEV — эксплуатируются в атаках'), ('epss', 'FIRST EPSS — вероятность эксплуатации')] %}
+    {% for name, title in [('kev', 'CISA KEV — эксплуатируются в атаках'), ('epss', 'FIRST EPSS — вероятность эксплуатации'), ('attack', 'MITRE ATT&CK Enterprise — техники семейств')] %}
     <dt>{{ title }}</dt>
-    <dd>{% if feeds.get(name) %}{% set f = feeds[name] %}на {{ f.version[:10] }}, {{ '{:,}'.format(f.rows).replace(',', ' ') }} CVE — {{ f.origin }} <time datetime="{{ f.loaded_at.isoformat() }}">{{ f.loaded_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>{% else %}<span class="badge warn">не загружен</span>{% endif %}</dd>
+    <dd>{% if feeds.get(name) %}{% set f = feeds[name] %}{% if name == 'attack' %}{{ f.version[11:] }} от {{ f.version[:10] }}{% else %}на {{ f.version[:10] }}, {{ '{:,}'.format(f.rows).replace(',', ' ') }} CVE{% endif %} — {{ f.origin }} <time datetime="{{ f.loaded_at.isoformat() }}">{{ f.loaded_at.strftime('%d.%m.%Y %H:%M') }} UTC</time>{% else %}<span class="badge warn">не загружен</span>{% endif %}</dd>
     {% endfor %}
   </dl>
 </section>

@@ -34,13 +34,14 @@ curl -s -H "Authorization: Bearer $MTI_TOKEN" https://ti.corp.local/api/v1/sourc
 | `GET /api/v1/check/{id}` | текущее состояние: ответы по индикаторам и сводные вердикты |
 | `GET /api/v1/check/{id}/stream` | SSE: ответы источников по мере готовности |
 | `GET /api/v1/check/{id}/export?format=csv\|json\|md` | выгрузка |
+| `GET /api/v1/check/{id}/navigator?ioc=` | слой для MITRE ATT&CK Navigator: техники индикатора (`ioc`) или всей проверки |
 | `GET /api/v1/checks?limit=20` | последние сохранённые проверки |
 | `GET /api/v1/cases/{tag}` | проверки по метке дела |
 | `GET /api/v1/ioc/{value}` | в каких проверках встречался индикатор + ответы из кэша (без запросов к источникам) |
 | `POST /api/v1/reports` | добавить отчёт в свою базу: `{title, text, verdict?, source?, url?, published?, notes?}` |
 | `GET /api/v1/reports?q=` | отчёты, новые первыми; `q` — название, источник или индикатор |
 | `GET` / `DELETE /api/v1/reports/{id}` | отчёт с индикаторами / удаление (автор или администратор) |
-| `GET /api/v1/reference` | справочники CVE: версии CISA KEV и FIRST EPSS, откуда и когда загружены |
+| `GET /api/v1/reference` | справочники: версии CISA KEV, FIRST EPSS и MITRE ATT&CK, откуда и когда загружены |
 | `GET /api/v1/sources` | источники: ключ задан или нет, доверие, расход квоты (значения ключей не отдаются) |
 | `GET /api/v1/health` | `200`, если сервис и база в порядке, иначе `503` |
 
@@ -118,7 +119,8 @@ data: {"check_id": "…", "status": "done"}
 
 - `sandboxes` — вердикты песочниц по файлу (MalwareBazaar): `{service, verdict, label, family, url}`;
 - `techniques` — техники MITRE ATT&CK (OTX): `{id, name}`;
-- `cves` — CVE хоста (Shodan).
+- `cves` — CVE хоста (Shodan);
+- `families` — семейства вредоносов так, как их называет источник (`AgentTesla`, `win.agent_tesla`).
 
 На вердикт они не влияют. Для всех CVE из ответов в состоянии проверки есть `cve_info` — данные текущих
 справочников, а не на момент проверки:
@@ -130,6 +132,17 @@ data: {"check_id": "…", "status": "done"}
 ```
 
 CVE, которых нет ни в KEV, ни в EPSS, в `cve_info` не попадают.
+
+Если в ответах есть семейства или техники, в состоянии есть `attack` — данные MITRE ATT&CK из текущего
+справочника: `version`, `tactics` (порядок матрицы), `families` (название, как его написал источник →
+`{id, name, aliases, techniques}`) и `techniques` (`id` → `{id, name, tactics}`). Техники семейства — его
+профиль в ATT&CK, а не то, что сделал конкретный образец. Семейства, которых нет в ATT&CK, в `families`
+не попадают; пока справочник не загружен, `attack` — `null`.
+
+`navigator?ioc=<значение>` — JSON-слой (формат 4.5) для [ATT&CK Navigator](https://mitre-attack.github.io/attack-navigator/):
+тёмно-оранжевые — техники, которые источники связывают с индикатором, светлые — из профиля семейства;
+в комментарии к технике — откуда она. Без `ioc` — слой всей проверки. Слой собирается по запросу и нигде
+не хранится. `404`, если техник нет.
 
 `export?format=csv` — по строке на индикатор и по столбцу на источник, разделитель `;` и BOM, чтобы файл
 сразу открывался в Excel. Ячейки, начинающиеся с `=`, `+`, `-`, `@`, экранируются апострофом (защита от

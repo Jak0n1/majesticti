@@ -63,6 +63,7 @@ class UrlhausConnector(AbuseChConnector):
                 "payload_count": len(payloads),
             },
             tags=list(data.get("tags") or []),
+            families=sorted({str(p["signature"]) for p in payloads if p.get("signature")}),
             related=[
                 RelatedObject(
                     value=p["response_sha256"],
@@ -131,6 +132,7 @@ class UrlhausConnector(AbuseChConnector):
                 "url_count": data.get("url_count"),
                 "sha256": data.get("sha256_hash"),
             },
+            families=[str(data["signature"])] if data.get("signature") else [],
             related=[
                 RelatedObject(value=u["url"], kind="url", verdict=SourceVerdict.MALICIOUS)
                 for u in urls[:MAX_RELATED]

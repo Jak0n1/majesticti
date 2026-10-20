@@ -57,7 +57,9 @@ Docker — если его нет, установщик поставит docker.
 
 Настройки — /opt/majesticti/.env; после правки: sudo majesticti restart
 
-Справочники CVE (CISA KEV, FIRST EPSS) — снимок на дату сборки уже в архиве и кладётся в
-/opt/majesticti/reference. Сервер с интернетом обновляет их сам раз в сутки; на сервер без
+Справочники (CISA KEV, FIRST EPSS, MITRE ATT&CK) — снимок на дату сборки уже в архиве и кладётся в
+/opt/majesticti/reference. Сервер с интернетом обновляет KEV и EPSS сам раз в сутки; на сервер без
 интернета свежие файлы можно положить туда вручную (docs/deploy.md, раздел 7) и поставить
-MTI_REFERENCE_UPDATE=false.
+MTI_REFERENCE_UPDATE=false. ATT&CK не скачивается никогда — новую версию кладут вручную.
+MITRE ATT&CK: © 2026 The MITRE Corporation. This work is reproduced and distributed with the permission
+of The MITRE Corporation.

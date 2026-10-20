@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from majesticti.core.models import (
     AggregateResult,
+    AttackInfo,
     CveInfo,
     Ioc,
     IocType,
@@ -77,6 +78,11 @@ class CheckState(BaseModel):
     cve_info: dict[str, CveInfo] = Field(
         default_factory=dict,
         description="CISA KEV and FIRST EPSS for the CVEs in the results (current reference data)",
+    )
+    attack: AttackInfo | None = Field(
+        default=None,
+        description="MITRE ATT&CK for the families and techniques in the results "
+        "(current reference data; family profiles, not what a sample did)",
     )
 
 

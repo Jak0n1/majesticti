@@ -1,4 +1,4 @@
-"""Repositories: persistent cache, daily quotas, check history and CVE reference data."""
+"""Repositories: persistent cache, daily quotas, check history and reference data."""
 
 import asyncio
 from collections.abc import Callable, Iterable, Sequence
@@ -9,10 +9,15 @@ from sqlalchemy import Select, delete, exists, func, insert, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from majesticti.attack import family_key
 from majesticti.core.cache import utcnow
 from majesticti.core.models import (
     AggregateResult,
     AggregateVerdict,
+    AttackFamily,
+    AttackInfo,
+    AttackTactic,
+    AttackTechniqueInfo,
     CveInfo,
     Ioc,
     IocType,
@@ -20,6 +25,7 @@ from majesticti.core.models import (
 )
 from majesticti.core.quota import utc_today
 from majesticti.db.models import (
+    AttackEntry,
     CacheEntry,
     Check,
     CheckIoc,
@@ -318,25 +324,30 @@ class HistoryRepo:
             return await session.scalar(select(func.count()).select_from(Check)) or 0
 
 
-# --- CVE reference data ------------------------------------------------------------
+# --- Reference data: CISA KEV, FIRST EPSS, MITRE ATT&CK --------------------------------
 
 
 class FeedState(BaseModel):
-    name: str  # kev | epss
-    version: str  # the feed's own date (ISO)
+    name: str  # kev | epss | attack
+    version: str  # the feed's own date (ISO); ATT&CK: "2026-10-13 v20.0"
     rows: int
     origin: str
     loaded_at: datetime
     checked_at: datetime
 
 
-_FEED_TABLES: dict[str, type[KevEntry] | type[EpssScore]] = {"kev": KevEntry, "epss": EpssScore}
+_FEED_TABLES: dict[str, type[KevEntry] | type[EpssScore] | type[AttackEntry]] = {
+    "kev": KevEntry,
+    "epss": EpssScore,
+    "attack": AttackEntry,
+}
 _INSERT_CHUNK = 10_000
 _LOOKUP_CHUNK = 500
 
 
 class ReferenceRepo:
-    """CISA KEV and FIRST EPSS in the database: replaced as a whole, looked up by CVE id."""
+    """Reference feeds in the database: replaced as a whole, looked up by CVE id (KEV, EPSS)
+    or by family name and technique id (ATT&CK)."""
 
     def __init__(self, sessions: Sessions, clock: Callable[[], datetime] = utcnow) -> None:
         self._sessions = sessions
@@ -408,3 +419,58 @@ class ReferenceRepo:
                     )
         # Only CVEs the reference data knows: an unknown one is simply absent.
         return {cve: i for cve, i in info.items() if i.kev or i.epss is not None}
+
+    async def attack(self, families: Iterable[str], techniques: Iterable[str]) -> AttackInfo | None:
+        """ATT&CK profiles of the named families and the techniques sources listed, with their
+        tactics; None until the feed is loaded. Families ATT&CK does not describe are absent."""
+        keys = {name: key for name in families if (key := family_key(name))}
+        async with self._sessions() as session:
+            feed = await session.get(ReferenceFeed, "attack")
+            if feed is None:
+                return None
+            tactics = await session.scalars(select(AttackEntry).where(AttackEntry.kind == "tactic"))
+            found = await _entries(session, "name", set(keys.values()))
+            ids = {key: str(row.data["software"]) for key, row in found.items()}
+            software = await _entries(session, "software", set(ids.values()))
+            wanted = set(techniques) | {
+                str(t) for row in software.values() for t in row.data.get("techniques") or []
+            }
+            rows = await _entries(session, "technique", wanted)
+            return AttackInfo(
+                version=feed.version,
+                tactics=[
+                    AttackTactic(
+                        id=str(t.data.get("id") or ""),
+                        shortname=t.key.removeprefix("tactic:"),
+                        name=t.name or "",
+                    )
+                    for t in sorted(tactics, key=lambda t: int(t.data.get("position") or 0))
+                ],
+                families={
+                    name: AttackFamily(
+                        id=sid,
+                        name=row.name or sid,
+                        aliases=list(row.data.get("aliases") or []),
+                        techniques=list(row.data.get("techniques") or []),
+                    )
+                    for name, key in keys.items()
+                    if (sid := ids.get(key)) and (row := software.get(sid))
+                },
+                techniques={
+                    tid: AttackTechniqueInfo(
+                        id=tid, name=row.name or tid, tactics=list(row.data.get("tactics") or [])
+                    )
+                    for tid, row in sorted(rows.items())
+                },
+            )
+
+
+async def _entries(session: AsyncSession, kind: str, ids: set[str]) -> dict[str, AttackEntry]:
+    """ATT&CK rows of one kind by id (family key, S…, T…)."""
+    wanted = sorted(f"{kind}:{i}" for i in ids)
+    found: dict[str, AttackEntry] = {}
+    for start in range(0, len(wanted), _LOOKUP_CHUNK):
+        chunk = wanted[start : start + _LOOKUP_CHUNK]
+        for row in await session.scalars(select(AttackEntry).where(AttackEntry.key.in_(chunk))):
+            found[row.key.removeprefix(f"{kind}:")] = row
+    return found

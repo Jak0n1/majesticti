@@ -240,6 +240,7 @@ def test_urlhaus_recorded() -> None:
     assert payload.verdict is SourceVerdict.MALICIOUS
     assert payload.details["file_type"] == "jar"  # file_type "unknown" → magika
     assert [r.kind for r in payload.related] == ["url"]
+    assert url.families == payload.families == []  # no signature recorded for these
     for name, value, kind in [
         ("host_not_found", "kaspersky.ru", IocType.DOMAIN),
         ("url_not_found", "https://kaspersky.ru/", IocType.URL),
@@ -332,8 +333,11 @@ def test_malwarebazaar_sandboxes() -> None:
     assert formbook.verdict is SourceVerdict.MALICIOUS  # sandboxes never change the verdict
 
     # A signed sample MalwareBazaar lists as ValleyRAT, most sandboxes call clean: shown as is.
+    assert formbook.families == []  # no signature; the sandboxes name the family
     data = load("malwarebazaar", "sha256_valleyrat")
-    valley = _sandbox_table(c.parse(ioc(data["data"][0]["sha256_hash"], IocType.SHA256), data))
+    valley_result = c.parse(ioc(data["data"][0]["sha256_hash"], IocType.SHA256), data)
+    assert valley_result.families == ["ValleyRAT"]
+    valley = _sandbox_table(valley_result)
     assert valley["Intezer"] == ("benign", "trusted")
     assert valley["ReversingLabs"] == ("benign", "KNOWN, 0 из 36 движков")
     assert valley["vxCube"] == ("benign", "clean1 (0%)")
@@ -394,6 +398,7 @@ def test_threatfox_recorded() -> None:
     assert ip.verdict is SourceVerdict.MALICIOUS and ip.details["confidence"] == 75
     url = c.parse(ioc(TF_URL, IocType.URL), load("threatfox", "url_ok"))
     assert url.verdict is SourceVerdict.MALICIOUS and url.details["malware"] == ["Vidar"]
+    assert url.families == ["Vidar", "win.vidar"]  # either spelling may match ATT&CK
     none = c.parse(ioc("example.com", IocType.DOMAIN), load("threatfox", "not_found"))
     assert none.verdict is SourceVerdict.NOT_FOUND
 
@@ -599,6 +604,7 @@ def test_otx_recorded() -> None:
     assert eicar.details["pulse_count"] == 50 and "Упоминается в 50 pulse(s)" in eicar.summary
     # Families are free text: top-5 by frequency become tags, "" and "Unknown" are dropped.
     assert len(eicar.tags) <= 5 + len(eicar.details["adversaries"])
+    assert eicar.families == eicar.details["malware_families"]  # all of them, for ATT&CK
     assert "" not in eicar.tags and "Unknown" not in eicar.details["adversaries"]
     assert eicar.evidence_url == f"https://otx.alienvault.com/indicator/file/{EICAR}"
     # ATT&CK techniques from pulse authors (trimmed fixture: one pulse lists three).

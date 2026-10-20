@@ -132,6 +132,7 @@ class OtxConnector(ApiConnector):
                 details=details,
                 tags=families[:MAX_TAGS] + adversaries,
                 techniques=_techniques(pulses),
+                families=families,
                 evidence_url=evidence,
             )
         if validation:

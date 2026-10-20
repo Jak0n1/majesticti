@@ -1,10 +1,14 @@
-"""Check export (TZ F-HS-5): CSV for spreadsheets, JSON for tools."""
+"""Check export (TZ F-HS-5): CSV for spreadsheets, JSON for tools, Markdown for reports,
+a layer for MITRE ATT&CK Navigator."""
 
 import csv
 import io
+import json
+import re
 
-from majesticti.api.schemas import CheckState
-from majesticti.core.models import CveInfo, SourceResult
+from majesticti.api.schemas import CheckState, IocState
+from majesticti.attack import attack_view
+from majesticti.core.models import AttackInfo, CveInfo, SourceResult
 
 # Spreadsheets treat these leading characters as a formula. Source summaries are
 # third-party text, so a cell like "=HYPERLINK(...)" must not become live (CSV injection).
@@ -107,11 +111,24 @@ def _cve_rank(cve: str, cve_info: dict[str, CveInfo]) -> tuple[bool, float, str]
     return (not (info and info.kev), -(info.epss or 0) if info else 0.0, cve)
 
 
+def _family_text(attack: AttackInfo, techniques: list[str]) -> str:
+    """Technique counts by tactic in matrix order: "Credential Access 8, Collection 6"."""
+    counts = {t.shortname: 0 for t in attack.tactics}
+    for tid in techniques:
+        for tactic in attack.techniques[tid].tactics if tid in attack.techniques else []:
+            counts[tactic] = counts.get(tactic, 0) + 1
+    names = {t.shortname: t.name for t in attack.tactics}
+    return ", ".join(f"{_md(names.get(k, k))} {n}" for k, n in counts.items() if n)
+
+
 def _enrichment(
-    results: list[SourceResult], cve_info: dict[str, CveInfo] | None = None
+    results: list[SourceResult],
+    cve_info: dict[str, CveInfo] | None = None,
+    attack: AttackInfo | None = None,
 ) -> list[str]:
     """Sandboxes, ATT&CK techniques and CVEs of one IOC: context for the report, not a verdict."""
     cve_info = cve_info or {}
+    families, _, _ = attack_view(results, attack)
     # A sandbox with neither a verdict nor its own words (only a report link) says nothing here.
     sandboxes = [
         s
@@ -131,6 +148,13 @@ def _enrichment(
         lines.append(f"  - Песочницы: {shown}")
     if techniques:
         lines.append(f"  - MITRE ATT&CK: {', '.join(_md(t) for t in techniques)}")
+    if attack is not None:
+        for family in families:
+            lines.append(
+                f"  - Семейство по MITRE ATT&CK: {_md(family.name)} ({_md(family.id)}), "
+                f"техник: {len(family.techniques)} — {_family_text(attack, family.techniques)} "
+                "_(профиль семейства, а не наблюдение в этом образце)_"
+            )
     if cves:
         cves.sort(key=lambda c: _cve_rank(c, cve_info))
         lines.append(f"  - CVE: {', '.join(_cve_text(c, cve_info.get(c)) for c in cves)}")
@@ -189,7 +213,7 @@ def to_markdown(state: CheckState, titles: dict[str, str]) -> str:
         item
         for item in state.iocs
         if any(r.verdict.value in ("malicious", "suspicious") for r in item.results)
-        or _enrichment(item.results)
+        or _enrichment(item.results, attack=state.attack)
     ]
     if details:
         lines += ["", "**Детали**", ""]
@@ -200,7 +224,7 @@ def to_markdown(state: CheckState, titles: dict[str, str]) -> str:
                     lines.append(
                         f"  - {_md(title(r.source))}: {_SRC[r.verdict.value]} — {_md(r.summary)}"
                     )
-            lines += _enrichment(item.results, state.cve_info)
+            lines += _enrichment(item.results, state.cve_info, state.attack)
     lines += [
         "",
         "_«Неизвестно» — объект не найден в источниках или нет подтверждения; это не означает, "
@@ -208,3 +232,88 @@ def to_markdown(state: CheckState, titles: dict[str, str]) -> str:
         "",
     ]
     return "\n".join(lines)
+
+
+# ATT&CK Navigator layer format: github.com/mitre-attack/attack-navigator, layers/spec/v4.5
+NAVIGATOR_LAYER = "4.5"
+NAVIGATOR_APP = "5.3.2"  # the release current at writing; any >= 4.9.0 reads 4.5
+_OBSERVED = "#e8590c"  # a source ties the technique to the IOC (OTX pulses)
+_PROFILE = "#ffc078"  # the family is known for it (ATT&CK)
+_MAX_LAYER_IOCS = 20
+
+
+def to_navigator(state: CheckState, items: list[IocState]) -> str | None:
+    """A layer of the IOCs' techniques, coloured by origin; None when there are none."""
+    comments: dict[str, list[str]] = {}
+    observed: set[str] = set()
+    families: dict[str, str] = {}
+    for item in items:
+        found, seen, _ = attack_view(item.results, state.attack)
+        for tid in seen:
+            observed.add(tid)
+            comments.setdefault(tid, []).append("источник связывает с индикатором")
+        for family in found:
+            families[family.id] = f"{family.name} ({family.id})"
+            for tid in family.techniques:
+                comments.setdefault(tid, []).append(f"{family.name} ({family.id})")
+    if not comments:
+        return None
+
+    single = len(items) == 1
+    version = state.attack.version if state.attack else None
+    major = re.search(r"v(\d+)", version or "")
+    metadata = [{"name": "Индикатор", "value": i.defanged[:200]} for i in items[:_MAX_LAYER_IOCS]]
+    if len(items) > _MAX_LAYER_IOCS:
+        metadata.append({"name": "Индикатор", "value": f"и ещё {len(items) - _MAX_LAYER_IOCS}"})
+    if families:
+        metadata.append({"name": "Семейства", "value": ", ".join(families.values())})
+    if version:
+        metadata.append({"name": "ATT&CK", "value": version})
+    techniques = [
+        {
+            "techniqueID": tid,
+            "score": len(dict.fromkeys(notes)),
+            "color": _OBSERVED if tid in observed else _PROFILE,
+            "comment": "; ".join(dict.fromkeys(notes)),
+            "enabled": True,
+        }
+        for tid, notes in sorted(comments.items())
+    ]
+    layer = {
+        "name": f"MajesticTI: {items[0].defanged[:120]}"
+        if single
+        else f"MajesticTI: проверка {state.id[:8]}",
+        "versions": {
+            **({"attack": major.group(1)} if major else {}),
+            "navigator": NAVIGATOR_APP,
+            "layer": NAVIGATOR_LAYER,
+        },
+        "domain": "enterprise-attack",
+        "description": (
+            f"MajesticTI, проверка от {state.created_at.strftime('%d.%m.%Y %H:%M UTC')}. "
+            "Тёмно-оранжевые — техники, которые источники связывают с индикатором; светлые — "
+            "из профиля семейства в MITRE ATT&CK, а не наблюдение в этом образце."
+        ),
+        "layout": {
+            "layout": "side",
+            "showID": True,
+            "showName": True,
+            "expandedSubtechniques": "annotated",
+        },
+        "hideDisabled": False,
+        "techniques": techniques,
+        "gradient": {
+            "colors": ["#ffffff", _OBSERVED],
+            "minValue": 0,
+            "maxValue": max(len(set(notes)) for notes in comments.values()),
+        },
+        "legendItems": [
+            {"label": "Источник связывает с индикатором", "color": _OBSERVED},
+            {"label": "Профиль семейства (ATT&CK)", "color": _PROFILE},
+        ],
+        "metadata": metadata,
+        "showTacticRowBackground": False,
+        "selectTechniquesAcrossTactics": True,
+        "selectSubtechniquesWithParent": False,
+    }
+    return json.dumps(layer, ensure_ascii=False, indent=1)

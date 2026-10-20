@@ -50,8 +50,9 @@ flowchart LR
   подробно в [`docs/verdict.md`](docs/verdict.md).
 - 🧪 **Песочницы, MITRE ATT&CK и CVE:** вердикты песочниц, анализировавших файл (по данным MalwareBazaar: Triage,
   ANY.RUN, CAPE, Intezer и др.), техники ATT&CK из pulse-ов OTX и CVE хоста из Shodan — со ссылками на отчёты.
-  У CVE — эксплуатируется ли она в атаках (CISA KEV) и вероятность эксплуатации (FIRST EPSS); справочники
-  работают и без интернета.
+  Для семейства, которое назвали источники (Agent Tesla, Emotet, Formbook…), — его техники по MITRE ATT&CK
+  в виде мини-матрицы по тактикам и слой для ATT&CK Navigator. У CVE — эксплуатируется ли она в атаках
+  (CISA KEV) и вероятность эксплуатации (FIRST EPSS); справочники работают и без интернета.
 - 🗂️ **Для расследований:** метки дел, история, «встречался ранее», экспорт в CSV (сразу открывается в Excel),
   JSON и Markdown (для вставки в отчёт), копирование в defang-виде. Хост каждого URL проверяется отдельно:
   URL может быть неизвестен, а его домен — известный C2.
@@ -192,8 +193,8 @@ crt.sh, RDAP и Shodan InternetDB работают без ключей. Исто
 | `MTI_DISABLED_SOURCES` | — | выключить источники, например `crtsh,rdap` |
 | `MTI_OPENTIP_DAILY_LIMIT` | — | дневной лимит OpenTIP; по исчерпании источник показывает «лимит исчерпан» |
 | `MTI_PROXY` | — | HTTP-прокси для запросов к источникам, `http://[user:pass@]host:port` (SOCKS, NTLM и прокси с расшифровкой TLS не поддерживаются) |
-| `MTI_REFERENCE_DIR` | `./data/reference` | папка справочников CVE (CISA KEV, FIRST EPSS): файлы загружаются, если они новее имеющихся — так справочники попадают на сервер без интернета |
-| `MTI_REFERENCE_UPDATE` | `true` | скачивать справочники CVE раз в сутки (cisa.gov, epss.empiricalsecurity.com); `false` — только из папки |
+| `MTI_REFERENCE_DIR` | `./data/reference` | папка справочников (CISA KEV, FIRST EPSS, MITRE ATT&CK): файлы загружаются, если они новее имеющихся — так справочники попадают на сервер без интернета |
+| `MTI_REFERENCE_UPDATE` | `true` | скачивать справочники CVE раз в сутки (cisa.gov, epss.empiricalsecurity.com); `false` — только из папки. ATT&CK не скачивается никогда: снимок есть в архиве, новую версию кладут в папку вручную |
 | `MTI_LOG_LEVEL` | `INFO` | уровень логов (ключи в логах маскируются) |
 | `MTI_AUTH_ENABLED` | `true` | вход по учёткам; `false` — только для одного аналитика на localhost |
 | `MTI_SESSION_HOURS` | `12` | выход после стольких часов бездействия |
@@ -263,3 +264,8 @@ The UI and docs are in Russian; the code and API are in English.
 ## Лицензия
 
 [Apache-2.0](LICENSE)
+
+MITRE ATT&CK® — товарный знак The MITRE Corporation. Справочник ATT&CK в офлайн-архиве воспроизводится
+по [условиям использования ATT&CK](https://attack.mitre.org/resources/legal-and-branding/terms-of-use/):
+© 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE
+Corporation.

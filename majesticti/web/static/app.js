@@ -268,6 +268,7 @@
     dom.hero = single ? h("div", { class: "hero" }) : null;
 
     var exportBase = "/api/v1/check/" + encodeURIComponent(state.id) + "/export?format=";
+    var withTechniques = !single && Array.from(app.items.values()).some(function (item) { return attackView(item).ids.length; });
     var head = h("section", { class: "panel check-panel" },
       dom.progress,
       dom.hero,
@@ -285,6 +286,7 @@
           state.iocs.length ? h("a", { class: "btn small", href: exportBase + "csv", download: "", text: "CSV" }) : null,
           state.iocs.length ? h("a", { class: "btn small", href: exportBase + "json", download: "", text: "JSON" }) : null,
           state.iocs.length ? h("a", { class: "btn small", href: exportBase + "md", download: "", text: "Markdown", title: "Для вставки в отчёт" }) : null,
+          withTechniques ? h("a", { class: "btn small", href: navigatorUrl(null), download: "", text: "ATT&CK Navigator", title: "Слой с техниками всех индикаторов проверки" }) : null,
           state.iocs.length ? h("button", { type: "button", class: "btn small", text: "Перепроверить без кэша", onclick: recheck }) : null,
           h("button", { type: "button", class: "btn small", text: "Новая проверка", onclick: showInput }))),
       dom.failed,
@@ -389,6 +391,9 @@
     if (techniques.length) {
       lines.push("MITRE ATT&CK: " + techniques.slice(0, 6).join(", ") + (techniques.length > 6 ? " и ещё " + (techniques.length - 6) : "") + ".");
     }
+    attackView(item).families.forEach(function (f) {
+      lines.push("Семейство по ATT&CK: " + f.name + " — техник: " + f.techniques.length + ".");
+    });
     var exploited = cves.filter(function (id) { return cveInfo(id).kev; }).length;
     var nodes = lines.map(function (text) { return h("div", { class: "note", text: text }); });
     if (cves.length) {
@@ -448,6 +453,7 @@
 
     return h("div", { class: "results" },
       found.length ? group("Есть данные: " + found.length, h("div", { class: "cards" }, found.map(renderCard))) : null,
+      renderAttack(item),
       pending.length ? group("Ждём ответа", h("div", { class: "quiet" }, pending.map(function (name) {
         return h("span", { class: "quiet-chip pending", text: sourceTitle(name) });
       }))) : null,
@@ -603,7 +609,83 @@
     return parts.length === 3 ? parts[2] + "." + parts[1] + "." + parts[0] : iso;
   }
 
+  // --- MITRE ATT&CK: techniques of the families sources name (reference data) ----------
+
+  function own(map, key) {
+    // Family names are third-party text: "constructor" must not find Object's own.
+    return map && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null;
+  }
+
+  function attackView(item) {
+    // Same as attack_view() on the server: families ATT&CK knows, techniques sources tie to the
+    // IOC (observed), techniques of the families (profile); ids = both, observed first.
+    var attack = app.state && app.state.attack;
+    var families = [], seen = {}, observed = [], profile = [];
+    item.results.forEach(function (r) {
+      var names = (r.families || []).concat((r.sandboxes || []).map(function (s) { return s.family; }));
+      names.forEach(function (name) {
+        var f = name && attack ? own(attack.families, String(name).trim()) : null;
+        if (f && !seen[f.id]) { seen[f.id] = true; families.push(f); }
+      });
+      (r.techniques || []).forEach(function (t) { if (observed.indexOf(t.id) === -1) observed.push(t.id); });
+    });
+    families.forEach(function (f) {
+      f.techniques.forEach(function (t) { if (profile.indexOf(t) === -1) profile.push(t); });
+    });
+    var ids = observed.concat(profile.filter(function (t) { return observed.indexOf(t) === -1; }));
+    return { attack: attack, families: families, observed: observed, ids: ids };
+  }
+
+  function navigatorUrl(ioc) {
+    return "/api/v1/check/" + encodeURIComponent(app.state.id) + "/navigator" + (ioc ? "?ioc=" + encodeURIComponent(ioc.value) : "");
+  }
+
+  function renderAttack(item) {
+    var v = attackView(item);
+    if (!v.attack || !v.ids.length) return null;
+    var byTactic = {};
+    v.ids.forEach(function (id) {
+      var t = own(v.attack.techniques, id);
+      (t ? t.tactics : []).forEach(function (tactic) { (byTactic[tactic] = byTactic[tactic] || []).push(id); });
+    });
+    var columns = v.attack.tactics.filter(function (t) { return byTactic[t.shortname]; }).map(function (tactic) {
+      var ids = byTactic[tactic.shortname];
+      return h("div", { class: "tactic" },
+        h("div", { class: "tactic-name", text: tactic.name + " · " + ids.length }),
+        h("ul", null, ids.map(function (id) {
+          var t = own(v.attack.techniques, id);
+          var seen = v.observed.indexOf(id) !== -1;
+          var url = attackUrl(id);
+          var label = id + (t ? " " + t.name : "");
+          return h("li", { class: seen ? "observed" : "profile", title: seen ? "Источник связывает технику с индикатором" : "Из профиля семейства в ATT&CK" },
+            url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: label }) : label);
+        })));
+    });
+    var families = v.families.map(function (f, i) {
+      var url = softwareUrl(f.id);
+      return [i ? ", " : null, url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer", text: f.name }) : f.name];
+    });
+    var tactics = columns.length;
+    var summary = (v.families.length ? v.families.map(function (f) { return f.name; }).join(", ") + " · " : "") +
+      "техник: " + v.ids.length + (tactics ? ", тактик: " + tactics : "");
+    // Context, not the verdict: below the cards, and folded on phones where it is a long column.
+    var narrow = window.matchMedia && window.matchMedia("(max-width: 640px)").matches;
+    return group("MITRE ATT&CK", h("details", { class: "attack", open: !narrow },
+      h("summary", { text: summary }),
+      h("div", { class: "attack-head" },
+        v.families.length ? h("span", null, "Семейство: ", families, h("span", { class: "muted", text: " — профиль семейства, а не наблюдение в этом образце" })) : null,
+        h("span", { class: "attack-legend" },
+          v.observed.length ? h("span", { class: "key observed", text: "связана с индикатором" }) : null,
+          v.families.length ? h("span", { class: "key profile", text: "профиль семейства" }) : null),
+        h("a", { class: "btn small", href: navigatorUrl(item.ioc), download: "", text: "Слой для ATT&CK Navigator", title: "Открыть в ATT&CK Navigator: Open Existing Layer → Upload from local" })),
+      columns.length ? h("div", { class: "attack-matrix" }, columns) : null));
+  }
+
   // Links are built only from ids that match their format, never from source text.
+  function softwareUrl(id) {
+    return /^S\d{4}$/.test(id) ? "https://attack.mitre.org/software/" + id + "/" : null;
+  }
+
   function attackUrl(id) {
     var m = /^T(\d{4})(?:\.(\d{3}))?$/.exec(id);
     return m ? "https://attack.mitre.org/techniques/T" + m[1] + (m[2] ? "/" + m[2] : "") + "/" : null;

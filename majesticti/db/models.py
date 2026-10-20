@@ -225,10 +225,21 @@ class EpssScore(Base):
     percentile: Mapped[float] = mapped_column(Float)
 
 
+class AttackEntry(Base):
+    """MITRE ATT&CK, compact: `tactic:…`, `technique:T…`, `software:S…` and `name:<family key>`."""
+
+    __tablename__ = "attack_entries"
+
+    key: Mapped[str] = mapped_column(String(160), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))  # tactic | technique | software | name
+    name: Mapped[str | None] = mapped_column(Text)
+    data: Mapped[dict[str, Any]]
+
+
 class ReferenceFeed(Base):
     __tablename__ = "reference_feeds"
 
-    name: Mapped[str] = mapped_column(String(16), primary_key=True)  # kev | epss
+    name: Mapped[str] = mapped_column(String(16), primary_key=True)  # kev | epss | attack
     version: Mapped[str] = mapped_column(String(40))  # the feed's own ISO date: ordered as text
     rows: Mapped[int] = mapped_column(Integer)
     origin: Mapped[str] = mapped_column(String(200))  # "скачан", "файл …"
