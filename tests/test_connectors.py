@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -12,13 +12,12 @@ import httpx
 import pytest
 import respx
 
-from majesticti.connectors import rdap as rdap_module
 from majesticti.connectors.base import ApiConnector
 from majesticti.connectors.crtsh import CrtShConnector
 from majesticti.connectors.malwarebazaar import MalwareBazaarConnector, _sandboxes
 from majesticti.connectors.opentip import OpenTipConnector
 from majesticti.connectors.otx import OtxConnector
-from majesticti.connectors.rdap import RdapConnector, parse_whois
+from majesticti.connectors.rdap import RdapConnector
 from majesticti.connectors.shodan import ShodanConnector, _software
 from majesticti.connectors.threatfox import ThreatFoxConnector
 from majesticti.connectors.urlhaus import UrlhausConnector
@@ -35,10 +34,6 @@ MD5 = "84c82835a5d21bbcf75a61706d8ab549"
 
 def load(source: str, name: str) -> Any:
     return json.loads((FIXTURES / source / f"{name}.json").read_text(encoding="utf-8"))
-
-
-def text(source: str, name: str) -> str:
-    return (FIXTURES / source / name).read_text(encoding="utf-8")
 
 
 def ioc(value: str, kind: IocType) -> Ioc:
@@ -101,7 +96,7 @@ async def test_crtsh_fetch_and_empty_body(client: httpx.AsyncClient) -> None:
     assert result.verdict is SourceVerdict.ERROR and result.details["error"] == "unavailable"
 
 
-# --- RDAP / WHOIS (recorded) -----------------------------------------------------------
+# --- RDAP (recorded) -----------------------------------------------------------
 
 
 def test_rdap_domain_recorded() -> None:
@@ -137,38 +132,16 @@ def test_rdap_ip_recorded() -> None:
     assert v6.verdict is SourceVerdict.UNRATED and v6.details["country"] == "RU"
 
 
-def test_whois_ru_recorded() -> None:
-    data = {
-        "protocol": "whois",
-        "server": "whois.tcinet.ru",
-        "text": text("rdap", "whois_kaspersky_ru.txt"),
-    }
-    result = frozen(RdapConnector()).parse(ioc("kaspersky.ru", IocType.DOMAIN), data)
-    assert result.details["registrar"] == "RU-CENTER-RU"
-    assert result.details["registered"].startswith("1998-12-25")
-    assert len(result.details["nameservers"]) == 3
-    assert result.details["protocol"] == "whois"
-
-
-def test_whois_not_found_and_special_payloads() -> None:
+def test_rdap_not_found_and_special_payloads() -> None:
     connector = RdapConnector()
-    domain = ioc("nope.ru", IocType.DOMAIN)
-    not_found = {"protocol": "whois", "text": text("rdap", "whois_not_found_ru.txt")}
-    assert connector.parse(domain, not_found).verdict is SourceVerdict.NOT_FOUND
+    domain = ioc("nope.com", IocType.DOMAIN)
     assert connector.parse(domain, None).verdict is SourceVerdict.NOT_FOUND
     assert connector.parse(domain, {"protocol": "none"}).verdict is SourceVerdict.UNSUPPORTED
 
 
-def test_parse_whois_skips_comments() -> None:
-    assert parse_whois("% comment\ndomain: X.RU\nnserver: a.\nnserver: b.\nempty:\n") == {
-        "domain": ["X.RU"],
-        "nserver": ["a.", "b."],
-    }
-
-
 @pytest.fixture
-def rdap_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, str]]]:
-    """Preloaded bootstrap, no rate-limit sleeps, fake WHOIS; yields WHOIS queries made."""
+def rdap_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Preloaded bootstrap, no rate-limit sleeps."""
     far = NOW.replace(year=2100)
     monkeypatch.setattr(RdapConnector, "min_interval", 0.0)
     monkeypatch.setattr(
@@ -180,28 +153,11 @@ def rdap_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, str]]]
             "ipv6": (far, [[["2a00::/12"], ["https://rdap.ripe.test/"]]]),
         },
     )
-    monkeypatch.setattr(RdapConnector, "_whois_referrals", {})
-    queries: list[tuple[str, str]] = []
-    answers = {
-        ("whois.iana.org", "io"): "refer: whois.nic.io\n",
-        ("whois.iana.org", "zz"): "domain: ZZ\n",
-        # Tampered referrals: never followed
-        ("whois.iana.org", "yy"): "refer: 10.0.0.1\n",
-        ("whois.iana.org", "xx"): "whois: whois.nic.xx:25\n",
-        ("whois.iana.org", "ww"): "refer: localhost\n",
-    }
-
-    async def fake_whois(server: str, query: str, limit_s: float = 10) -> str:
-        queries.append((server, query))
-        return answers.get((server, query), "domain: X\nregistrar: R\ncreated: 2026-10-01\n")
-
-    monkeypatch.setattr(rdap_module, "whois_query", fake_whois)
-    yield queries
 
 
 @respx.mock
 async def test_rdap_fetch_domain_tries_registrable_domain(
-    client: httpx.AsyncClient, rdap_env: list[tuple[str, str]]
+    client: httpx.AsyncClient, rdap_env: None
 ) -> None:
     ok = httpx.Response(200, json=load("rdap", "domain_kaspersky_com"))
     respx.get("https://rdap.test/domain/evil.com").mock(return_value=ok)
@@ -219,7 +175,7 @@ async def test_rdap_fetch_domain_tries_registrable_domain(
 
 
 @respx.mock
-async def test_rdap_fetch_ip(client: httpx.AsyncClient, rdap_env: list[tuple[str, str]]) -> None:
+async def test_rdap_fetch_ip(client: httpx.AsyncClient, rdap_env: None) -> None:
     respx.get("https://rdap.ripe.test/ip/77.88.8.8").mock(
         return_value=httpx.Response(200, json=load("rdap", "ip_77_88_8_8"))
     )
@@ -229,26 +185,13 @@ async def test_rdap_fetch_ip(client: httpx.AsyncClient, rdap_env: list[tuple[str
     assert result.verdict is SourceVerdict.UNSUPPORTED  # not covered by the bootstrap stub
 
 
-async def test_rdap_whois_fallback(
-    client: httpx.AsyncClient, rdap_env: list[tuple[str, str]]
-) -> None:
-    result = await RdapConnector().lookup(ioc("www.evil.ru", IocType.DOMAIN), client)
-    assert result.details["protocol"] == "whois" and result.details["registrar"] == "R"
-    await RdapConnector().lookup(ioc("evil.io", IocType.DOMAIN), client)
-    await RdapConnector().lookup(ioc("again.io", IocType.DOMAIN), client)
-    for domain in ("evil.zz", "evil.yy", "evil.xx", "evil.ww"):
+@respx.mock
+async def test_rdap_zone_without_rdap(client: httpx.AsyncClient, rdap_env: None) -> None:
+    # .ru/.su/.рф have no RDAP; WHOIS (plain TCP/43) is not used, so nothing is queried.
+    for domain in ("www.evil.ru", "evil.xn--p1ai", "evil.io"):
         result = await RdapConnector().lookup(ioc(domain, IocType.DOMAIN), client)
         assert result.verdict is SourceVerdict.UNSUPPORTED
-    assert rdap_env == [
-        ("whois.tcinet.ru", "evil.ru"),
-        ("whois.iana.org", "io"),
-        ("whois.nic.io", "evil.io"),
-        ("whois.nic.io", "again.io"),  # referral cached
-        ("whois.iana.org", "zz"),
-        ("whois.iana.org", "yy"),  # IP literal, port, bare name: asked, not followed
-        ("whois.iana.org", "xx"),
-        ("whois.iana.org", "ww"),
-    ]
+    assert not respx.calls
 
 
 async def test_rdap_bootstrap_download(
@@ -513,7 +456,7 @@ async def test_threatfox_requests(client: httpx.AsyncClient) -> None:
 
 
 def test_opentip_recorded() -> None:
-    c = OpenTipConnector(api_key=KEY)
+    c = frozen(OpenTipConnector(api_key=KEY))
     red = c.parse(ioc(EICAR, IocType.SHA256), load("opentip", "hash_red"))
     assert red.verdict is SourceVerdict.MALICIOUS
     assert red.summary.startswith("Красная зона: Malware · ")
@@ -523,11 +466,37 @@ def test_opentip_recorded() -> None:
     assert ip.verdict is SourceVerdict.MALICIOUS and ip.summary == "Красная зона"  # "known" hidden
     assert ip.details["status"] == "known"
     url = c.parse(ioc(TF_URL, IocType.URL), load("opentip", "url"))
-    assert url.verdict is SourceVerdict.UNRATED and url.summary == "Серая зона"
+    assert url.verdict is SourceVerdict.UNRATED
+    assert url.summary == "Серая зона · зарегистрирован 2025-11-07 · регистратор NameCheap, Inc."
     known = c.parse(ioc("kaspersky.ru", IocType.DOMAIN), load("opentip", "domain_known"))
     assert known.verdict is SourceVerdict.BENIGN
-    assert known.summary == "Зелёная зона · information technologies, informationsecurity"
+    assert known.summary == (
+        "Зелёная зона · information technologies, informationsecurity · "
+        "зарегистрирован 1998-12-25 · регистратор RU-CENTER-RU"
+    )
     assert c.parse(ioc(TF_SHA, IocType.SHA256), None).verdict is SourceVerdict.NOT_FOUND
+
+
+def test_opentip_registration() -> None:
+    """.ru has no RDAP: OpenTIP's record is the only one (dates are Moscow midnights)."""
+    c = frozen(OpenTipConnector(api_key=KEY))
+    known = c.parse(ioc("kaspersky.ru", IocType.DOMAIN), load("opentip", "domain_known"))
+    assert known.details["registered"] == "1998-12-25"  # sent as 1998-12-24T21:00:00Z
+    assert known.details["expires"] == "2026-12-31"
+    assert known.details["registrar"] == "RU-CENTER-RU"
+    assert known.details["nameservers"][0] == "ns1.kasperskylabs.net"
+    assert known.details["domain_status"] == ["registered", "delegated", "verified"]
+    assert known.tags == []
+    expiring = frozen(OpenTipConnector(api_key=KEY), datetime(2026, 12, 20, tzinfo=UTC))
+    assert expiring.parse(
+        ioc("kaspersky.ru", IocType.DOMAIN), load("opentip", "domain_known")
+    ).tags == ["expiring"]
+    fresh = frozen(OpenTipConnector(api_key=KEY), datetime(2026, 3, 1, tzinfo=UTC))
+    green = fresh.parse(ioc(TF_DOMAIN, IocType.DOMAIN), load("opentip", "domain_green"))
+    assert green.tags == ["new-domain"] and green.details["registered"] == "2026-02-21"
+    hashed = c.parse(ioc(EICAR, IocType.SHA256), load("opentip", "hash_red"))
+    assert hashed.details["registered"] is None and hashed.details["nameservers"] == []
+    assert "зарегистрирован" not in hashed.summary
 
 
 def test_opentip_green_does_not_override_threatfox() -> None:

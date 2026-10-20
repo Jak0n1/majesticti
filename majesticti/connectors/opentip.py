@@ -6,16 +6,19 @@ objects carry their own zones and never affect the checked IOC's verdict (TZ F-V
 Verified with recorded responses (tests/fixtures/opentip/): an unknown object is HTTP 404,
 the body is JSON served as text/plain, the free tier returns no related-object lists.
 Green is a source-level "clean"; it only feeds conflict detection (see core/verdict.py).
+Domain and URL answers carry the domain's registration record — the only registration data for
+.ru/.su/.рф, which have no RDAP.
 """
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 
-from majesticti.connectors.base import ApiConnector
+from majesticti.connectors.base import ApiConnector, parse_datetime, short_date
+from majesticti.connectors.rdap import domain_tags
 from majesticti.core.models import Ioc, IocType, RelatedObject, SourceResult, SourceVerdict, Trust
 
 logger = logging.getLogger(__name__)
@@ -44,10 +47,18 @@ _SEARCH_KIND = {
     IocType.URL: "url",
 }
 _ID_KEYS = ("Ip", "Domain", "Url", "Host", "Sha256", "Md5", "Sha1")
+_WHOIS_KEYS = ("DomainWhoIsInfo", "UrlDomainWhoIs")
+# Registration dates are Moscow midnights sent as UTC (1998-12-24T21:00:00Z is 25 December).
+_MSK = timezone(timedelta(hours=3))
 
 
 def _zone(value: object) -> tuple[SourceVerdict, str, str | None] | None:
     return ZONES.get(str(value).strip().lower()) if value else None
+
+
+def _msk_date(value: object) -> datetime | None:
+    parsed = parse_datetime(value)
+    return parsed.astimezone(_MSK) if parsed else None
 
 
 def _category(value: object) -> str:
@@ -118,6 +129,11 @@ class OpenTipConnector(ApiConnector):
             summary += f" и ещё {more}" if more > 0 else ""
         if categories:
             summary += " · " + ", ".join(categories)
+        whois = next((v for k in _WHOIS_KEYS if isinstance(v := data.get(k), dict)), {})
+        created, expires = _msk_date(whois.get("Created")), _msk_date(whois.get("Expires"))
+        registrar = (whois.get("Registrar") or {}).get("Info")
+        if created or registrar:
+            summary += f" · зарегистрирован {short_date(created)} · регистратор {registrar or '—'}"
         return self.result(
             ioc,
             verdict,
@@ -127,9 +143,14 @@ class OpenTipConnector(ApiConnector):
                 "status": status,
                 "categories": categories,
                 "detections": detections,
+                "registered": short_date(created) if created else None,
+                "expires": short_date(expires) if expires else None,
+                "registrar": registrar,
+                "nameservers": [str(ns).lower() for ns in whois.get("NameServers") or []],
+                "domain_status": whois.get("DomainStatus") or [],
                 "general": general,
             },
-            tags=[tag] if tag else [],
+            tags=([tag] if tag else []) + domain_tags(self.now(), created, expires),
             related=self._related(data),
             evidence_url=f"https://opentip.kaspersky.com/{quote(ioc.value, safe='')}/",
         )

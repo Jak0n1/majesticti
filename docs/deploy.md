@@ -33,15 +33,12 @@ Docker ставить заранее не обязательно: если ег�
 | `crt.sh` :443 | сертификаты доменов |
 | `internetdb.shodan.io` :443 | Shodan InternetDB |
 | `data.iana.org` и RDAP-серверы регистратур (`rdap.*`, разные хосты) :443 | RDAP |
-| `whois.iana.org`, `whois.tcinet.ru` и другие WHOIS-серверы **TCP :43** | WHOIS для .ru/.su/.рф и зон без RDAP |
 | `www.cisa.gov`, `epss.empiricalsecurity.com` :443 | справочники CVE (CISA KEV, FIRST EPSS) раз в сутки; без доступа портал берёт их из `/opt/majesticti/reference` (раздел 7) |
 | репозиторий Ubuntu (`archive.ubuntu.com` или ваше зеркало) | только если Docker ещё не установлен |
 
 Docker Hub, PyPI и GitHub серверу не нужны: образы приложения и Caddy — внутри архива.
 
-Если наружу можно только через HTTP-прокси — установщик спросит его (`MTI_PROXY`). WHOIS (TCP 43) через
-прокси не ходит: без прямого доступа к порту 43 регистрационные данные для .ru/.su/.рф будут недоступны,
-остальное работает.
+Если наружу можно только через HTTP-прокси — установщик спросит его (`MTI_PROXY`).
 
 Что нужно от прокси:
 
@@ -294,9 +291,9 @@ sudo majesticti restore /opt/majesticti/backups/majesticti-2026-10-19-033012.db
 | `Host не разрешён. Добавьте его в MTI_ALLOWED_HOSTS` | портал открыт не по `MTI_DOMAIN` (например, по IP). Откройте по имени или поправьте `MTI_DOMAIN` и `sudo majesticti restart` |
 | Браузер ругается на сертификат | встроенный CA Caddy (шаг 4) или в сертификате нет цепочки промежуточных CA |
 | `majesticti status`: HTTPS не отвечает | `sudo majesticti logs caddy` и `sudo majesticti logs majesticti` |
-| «Сетевая ошибка: ConnectError» у всех источников | портал не может соединиться с источниками. Проверьте с самого сервера `curl -4 -v https://otx.alienvault.com` (шаг 1): `Connection reset by peer` сразу после `Client hello` или `Empty reply from server` — соединения режет сеть (файрвол, фильтр по списку разрешённых адресов): нужен прокси (`MTI_PROXY`) или открытые исходящие 443 и 43. Если с сервера проходит, а из портала нет — прокси, который есть у сервера (`env \| grep -i proxy`), не указан в `MTI_PROXY` |
+| «Сетевая ошибка: ConnectError» у всех источников | портал не может соединиться с источниками. Проверьте с самого сервера `curl -4 -v https://otx.alienvault.com` (шаг 1): `Connection reset by peer` сразу после `Client hello` или `Empty reply from server` — соединения режет сеть (файрвол, фильтр по списку разрешённых адресов): нужен прокси (`MTI_PROXY`) или открытый исходящий 443. Если с сервера проходит, а из портала нет — прокси, который есть у сервера (`env \| grep -i proxy`), не указан в `MTI_PROXY` |
 | В карточках источников «Сетевая ошибка» / «Таймаут» у части источников | эти хосты недоступны из вашей сети — откройте их (шаг 1) или выключите источник: `MTI_DISABLED_SOURCES='otx,crtsh'` |
-| RDAP для .ru — «Сетевая ошибка» | закрыт TCP 43 до `whois.tcinet.ru` |
+| RDAP для .ru — «Для этой зоны нет RDAP» | так и должно быть: у .ru/.su/.рф нет RDAP, а WHOIS (TCP 43) портал не использует. Дата регистрации и регистратор — в карточке Kaspersky OpenTIP (нужен `MTI_OPENTIP_KEY`) |
 | В журнале `reference … download failed` | нет доступа к `www.cisa.gov` / `epss.empiricalsecurity.com`: метрики CVE берутся из снимка в архиве. Поставьте `MTI_REFERENCE_UPDATE=false` или откройте доступ (раздел 7) |
 | У CVE нет меток KEV и EPSS | справочники ещё не загружены — страница «Источники», блок «Справочники CVE» (раздел 7) |
 | Источник «временно недоступен» | после трёх сбоев подряд источник пропускается на 5 минут — само пройдёт |

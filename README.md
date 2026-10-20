@@ -32,7 +32,7 @@ flowchart LR
     C --> D1["abuse.ch"]
     C --> D2["Kaspersky<br/>OpenTIP"]
     C --> D3["AlienVault<br/>OTX"]
-    C --> D4["crt.sh<br/>RDAP / WHOIS"]
+    C --> D4["crt.sh<br/>RDAP"]
     C --> D5["Shodan<br/>InternetDB"]
     C --> D6["Свои отчёты"]
     D1 & D2 & D3 & D4 & D5 & D6 --> E["Вердикт:<br/>вредоносный<br/>неизвестно<br/>чистый"]
@@ -72,7 +72,7 @@ flowchart LR
 | Kaspersky OpenTIP | URL, домены, IPv4, хэши | `MTI_OPENTIP_KEY` | высокое |
 | AlienVault OTX | URL, домены, IPv4/IPv6, хэши | `MTI_OTX_KEY` | среднее |
 | crt.sh | домены (сертификаты, поддомены) | — | низкое |
-| RDAP / WHOIS | домены (в том числе .ru, .su, .рф), IP | — | низкое |
+| RDAP | домены (кроме .ru, .su, .рф — у них нет RDAP; регистрацию для них показывает OpenTIP), IP | — | низкое |
 | Shodan InternetDB | IPv4: порты, ПО, CVE | — | низкое |
 | Свои отчёты | всё, что загружено из ваших отчётов | — | ваше |
 
@@ -87,7 +87,7 @@ Docker Engine).
 
 ```bash
 git clone https://github.com/Jak0n1/majesticti.git && cd majesticti
-cp .env.example .env        # впишите свои ключи (см. ниже); без ключей работают crt.sh, RDAP/WHOIS и Shodan InternetDB
+cp .env.example .env        # впишите свои ключи (см. ниже); без ключей работают crt.sh, RDAP и Shodan InternetDB
 docker compose up -d        # первая сборка — несколько минут
 ```
 
@@ -167,7 +167,7 @@ uv run mti serve                    # http://127.0.0.1:8000
 | `MTI_OPENTIP_KEY` | Kaspersky OpenTIP | https://opentip.kaspersky.com/ → API → токен |
 | `MTI_OTX_KEY` | AlienVault OTX | https://otx.alienvault.com/ → Settings → OTX Key |
 
-crt.sh, RDAP/WHOIS и Shodan InternetDB работают без ключей. Источник без ключа просто не опрашивается.
+crt.sh, RDAP и Shodan InternetDB работают без ключей. Источник без ключа просто не опрашивается.
 Какие ключи подхватились — страница **«Источники»** в интерфейсе.
 
 ## Настройки
@@ -191,7 +191,7 @@ crt.sh, RDAP/WHOIS и Shodan InternetDB работают без ключей. И
 | `MTI_ALLOWLIST_PATH` | — | YAML с вашими доменами, сетями, хэшами ([формат](docs/verdict.md#6-ваш-allowlist)) |
 | `MTI_DISABLED_SOURCES` | — | выключить источники, например `crtsh,rdap` |
 | `MTI_OPENTIP_DAILY_LIMIT` | — | дневной лимит OpenTIP; по исчерпании источник показывает «лимит исчерпан» |
-| `MTI_PROXY` | — | HTTP-прокси для запросов к источникам, `http://[user:pass@]host:port` (WHOIS идёт напрямую; SOCKS, NTLM и прокси с расшифровкой TLS не поддерживаются) |
+| `MTI_PROXY` | — | HTTP-прокси для запросов к источникам, `http://[user:pass@]host:port` (SOCKS, NTLM и прокси с расшифровкой TLS не поддерживаются) |
 | `MTI_REFERENCE_DIR` | `./data/reference` | папка справочников CVE (CISA KEV, FIRST EPSS): файлы загружаются, если они новее имеющихся — так справочники попадают на сервер без интернета |
 | `MTI_REFERENCE_UPDATE` | `true` | скачивать справочники CVE раз в сутки (cisa.gov, epss.empiricalsecurity.com); `false` — только из папки |
 | `MTI_LOG_LEVEL` | `INFO` | уровень логов (ключи в логах маскируются) |
@@ -244,7 +244,7 @@ or a chunk of a log, email or report: it extracts IPs, domains, URLs and hashes 
 queries threat-intelligence sources in parallel and shows an aggregate verdict next to every source's own answer.
 
 - **Sources:** URLhaus, MalwareBazaar, ThreatFox (abuse.ch), Kaspersky OpenTIP, AlienVault OTX, crt.sh,
-  RDAP/WHOIS, Shodan InternetDB and your own reports — chosen to work from Russia without payment. Bring your
+  RDAP, Shodan InternetDB and your own reports — chosen to work from Russia without payment. Bring your
   own API keys.
 - **Three-state verdict:** *malicious* (a high-trust source says so) / *unknown* (default — "not found" is never
   "clean") / *benign* (only via your own allowlist). No averaged score.
