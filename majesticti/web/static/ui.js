@@ -24,13 +24,12 @@
     var observer = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
         if (!entry.isIntersecting) return;
-        entry.target.classList.add("in");
+        entry.target.classList.add("reveal");
         observer.unobserve(entry.target);
       });
-    }, { threshold: 0.08, rootMargin: "0px 0px -30px 0px" });
+    }, { threshold: 0, rootMargin: "0px 0px -30px 0px" });
     blocks.forEach(function (block, i) {
-      block.classList.add("reveal");
-      block.style.transitionDelay = (i % 4) * 70 + "ms";
+      block.style.animationDelay = (i % 4) * 70 + "ms";
       observer.observe(block);
     });
   }

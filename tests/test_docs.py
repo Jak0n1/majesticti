@@ -1,6 +1,7 @@
 """Docs stay in sync with the code: every setting, API endpoint, CLI command and source is
 documented. Fails in CI when something is added to the code but not to the docs."""
 
+import json
 import re
 from pathlib import Path
 
@@ -10,6 +11,8 @@ from majesticti.api.routes import public_router, router
 from majesticti.cli import main
 from majesticti.config import Settings
 from majesticti.connectors import discover
+from majesticti.core.models import AggregateVerdict
+from majesticti.web.routes import router as web_router
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -70,3 +73,39 @@ def test_every_source_is_documented() -> None:
     names = [cls.name for cls in discover()] + ["reports"]
     missing = [name for name in names if f"`{name}`" not in text]
     assert missing == [], f"docs/sources.md does not list {missing}"
+
+
+def test_n8n_workflow_calls_existing_endpoints() -> None:
+    # docs/integrations.md ships an n8n workflow: it breaks silently if the API it calls moves.
+    workflow = json.loads(read("docs/n8n/mattermost-ioc.json"))
+    nodes = {node["name"]: node for node in workflow["nodes"]}
+    outputs = [out for c in workflow["connections"].values() for out in c["main"]]
+    targets = {t["node"] for out in outputs for t in out}
+    assert targets <= set(nodes), targets - set(nodes)
+    assert set(workflow["connections"]) <= set(nodes), set(workflow["connections"]) - set(nodes)
+
+    routes = {(m, r.path) for r in router.routes for m in getattr(r, "methods", ())}
+    calls = set()
+    for node in nodes.values():
+        url = node["parameters"].get("url", "")
+        if "/api/v1/" in url:
+            # ={{ portal_url }}/api/v1/check/{{ …check_id }} → /api/v1/check/{check_id}
+            path = re.sub(r"\{\{.*?\}\}", "{check_id}", url[url.index("/api/v1/") :])
+            calls.add((node["parameters"]["method"], path))
+    assert calls == {("POST", "/api/v1/check"), ("GET", "/api/v1/check/{check_id}")}
+    assert calls <= routes
+
+    # The chat message links to the web page of the check and ranks verdicts itself: both
+    # must follow the portal (web route; AggregateVerdict + the "signals" rule of app.js).
+    message = nodes["Сообщение"]["parameters"]["jsCode"]
+    assert "/check/${started.check_id}" in message
+    assert "/check/{check_id}" in {r.path for r in web_router.routes}
+    rank = re.search(r"const RANK = \{([^}]*)\}", message)
+    assert rank is not None
+    ranked = set(re.findall(r"(\w+):", rank.group(1)))
+    assert {v.value for v in AggregateVerdict} <= ranked, ranked
+
+    # Indicators and source answers pass through every run: n8n must store none of them.
+    settings = workflow["settings"]
+    assert settings["saveDataSuccessExecution"] == "none"
+    assert settings["saveDataErrorExecution"] == "none"

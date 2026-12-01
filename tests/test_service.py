@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -141,3 +142,38 @@ async def test_interrupted_run_still_saves_aggregates(
     await stream.aclose()  # e.g. browser closed the SSE connection
     record = await HistoryRepo(sessions).get_check(prepared.id)
     assert record is not None and all(i.aggregate is not None for i in record.iocs)
+
+
+async def test_closing_the_stream_stops_the_sources(
+    sessions: Sessions, client: httpx.AsyncClient
+) -> None:
+    """Closing the stream cancels the source lookups right there. Left to the garbage
+    collector, the orchestrator's generator was finalized at a random moment — in tests
+    sometimes after the database fixture was gone, and the cancelled tasks hung forever."""
+    fast = make_connector("urlhaus", verdict=SourceVerdict.MALICIOUS, trust=Trust.HIGH)
+    slow = make_connector("otx", delay=60)
+    orchestrator = Orchestrator(
+        [fast, slow], client, SqlCache(sessions), SqlQuota(sessions), default_timeout=120
+    )
+    saved_after_cancel: list[bool] = []
+
+    class History(HistoryRepo):
+        async def set_aggregates(self, *args: object, **kw: object) -> None:
+            saved_after_cancel.append(slow.cancelled)
+            await super().set_aggregates(*args, **kw)  # type: ignore[arg-type]
+
+    service = CheckService(orchestrator, History(sessions))
+    prepared = await service.prepare(TEXT)
+    stream = service.run(prepared)
+    await anext(stream)  # a fast answer arrived; `slow` is still being queried
+    assert slow.active
+    await stream.aclose()
+    # The lookups were cancelled before the aggregates were saved, not whenever the garbage
+    # collector got to the orchestrator's generator.
+    assert saved_after_cancel == [True]
+    lookups = [
+        t
+        for t in asyncio.all_tasks()
+        if getattr(t.get_coro(), "__qualname__", "") == "Orchestrator._check"
+    ]
+    assert lookups == []

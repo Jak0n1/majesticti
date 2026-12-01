@@ -1,0 +1,487 @@
+{
+  "name": "MajesticTI: /ioc в Mattermost",
+  "nodes": [
+    {
+      "id": "9c9f738a-58f9-5335-9e66-bf8d3244b858",
+      "name": "Mattermost /ioc",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mti-ioc",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "9f7e0159-89a3-56cb-9e45-5bb6073c6d7b"
+    },
+    {
+      "id": "1029651a-72dd-5b39-9fb2-63d5526a104c",
+      "name": "Настройки",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3f86110c-382b-5aac-8430-f0ae29bf0f1a",
+              "name": "portal_url",
+              "value": "https://ti.corp.local",
+              "type": "string"
+            },
+            {
+              "id": "b8c7bbb6-03d3-5f2a-9500-62a183382ed3",
+              "name": "mattermost_url",
+              "value": "https://chat.corp.local",
+              "type": "string"
+            },
+            {
+              "id": "20da7e93-7518-59aa-acc5-45c1e5802af3",
+              "name": "response_type",
+              "value": "ephemeral",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f70666da-c7c5-5c61-9ea8-0131ecf9de7d",
+      "name": "Разбор команды",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// Mattermost sends the command as a form; the answer goes back to its response_url.\n// Only a response_url on our Mattermost is accepted, so n8n never posts results elsewhere.\n// Nothing is thrown here: a bare 500 shows up in the chat as a generic command error, so a\n// misconfiguration is reported through the usual ephemeral reply instead (`hint`).\nconst trimSlash = (url) => String(url ?? '').trim().replace(/\\/+$/, '');\nconst cfg = $('Настройки').first().json;\nconst body = $('Mattermost /ioc').first().json.body ?? {};\nconst mattermost = trimSlash(cfg.mattermost_url);\nconst hooks = mattermost + '/hooks/commands/';\nconst out = {\n  text: String(body.text ?? '').trim(),\n  response_url: typeof body.response_url === 'string' ? body.response_url : '',\n  portal_url: trimSlash(cfg.portal_url),\n  hint: 'Использование: `/ioc <индикатор, список или текст>`, например `/ioc hxxp://evil[.]ru/gate 8.8.8.8`',\n};\nif (!out.response_url.startsWith(hooks)) {\n  out.text = '';\n  out.hint = `**MajesticTI**: команда пришла не с ${mattermost || '(пусто)'} — ответить некуда. Проверьте \\`mattermost_url\\` в узле «Настройки» workflow n8n.`;\n}\nreturn [{ json: out }];\n"
+      }
+    },
+    {
+      "id": "c12aae92-f6b2-5be4-98c7-05cb372976fd",
+      "name": "Есть текст?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "7e88f69e-8618-5dd5-8b31-1baded6d82d2",
+              "leftValue": "={{ $json.text }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "eb8be0a4-b450-593a-acbf-3e3ac6558584",
+      "name": "Подсказка",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        460
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ response_type: 'ephemeral', text: $json.hint }) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "1411d209-5130-578f-8bf5-60df279f0b04",
+      "name": "Проверяю",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"response_type\": \"ephemeral\", \"text\": \"Проверяю…\"}",
+        "options": {}
+      }
+    },
+    {
+      "id": "299123e5-b41d-5fb0-84b9-9a95100d33d7",
+      "name": "Запустить проверку",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Разбор команды').first().json.portal_url }}/api/v1/check",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ input: $json.text }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "302b92b3-75a1-54c2-8ab6-9558e5134169",
+      "name": "Запущена?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "9c2c49cf-47a8-52d7-be46-7faba143d474",
+              "leftValue": "={{ $json.statusCode }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              },
+              "rightValue": 201
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "eec21ff4-83bc-5e7b-8203-a025da743fd3",
+      "name": "Пауза",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "amount": 3,
+        "unit": "seconds"
+      },
+      "webhookId": "1a1df25b-379b-56c4-b31e-ae231803073c"
+    },
+    {
+      "id": "01176630-b1f8-58ac-ac4e-e35d95a3d872",
+      "name": "Состояние проверки",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        100
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $('Разбор команды').first().json.portal_url }}/api/v1/check/{{ $('Запустить проверку').first().json.body.check_id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "f6a1f628-ada2-5678-beba-250117b63a2b",
+      "name": "Ещё идёт?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "1027988f-45d4-53c0-b003-3cfb325fc15a",
+              "leftValue": "={{ !!$json.error || !$json.body || $json.statusCode >= 500 || $json.body.status === 'running' }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "f031a4ce-1949-534a-b140-75276490a5f4",
+              "leftValue": "={{ $runIndex }}",
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              },
+              "rightValue": 40
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "4ce5476e-e606-5bea-b7ff-4e43fc2bfba3",
+      "name": "Сообщение",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2200,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// The check state as a Mattermost message: worst verdicts first, indicators defanged and in\n// code spans (never clickable), colour only for threats, the rest of the details in the portal.\nconst MAX_LINES = 20;\nconst started = $('Запустить проверку').first().json.body;\nconst r = $input.first().json;\nconst link = `[Открыть в портале](${$('Разбор команды').first().json.portal_url}/check/${started.check_id})`;\nconst reply = (text) => [{ json: { text } }];\n\nconst plural = (n, one, few, many) => {\n  const d = n % 10, h = n % 100;\n  if (d === 1 && h !== 11) return one;\n  if (d >= 2 && d <= 4 && (h < 12 || h > 14)) return few;\n  return many;\n};\n\nif (r.error || r.statusCode !== 200) {\n  // Reached only after the poll loop gave up: every attempt in the last two minutes failed.\n  return reply(`**MajesticTI**: не удалось получить результаты (${r.error ? 'портал недоступен' : 'ответ ' + r.statusCode}). ${link}`);\n}\nconst state = r.body;\nif (state.status === 'failed') {\n  return reply(`**MajesticTI**: проверка завершилась с ошибкой, подробности в логе портала. ${link}`);\n}\n\nconst skipped = started.skipped.length\n  ? `Пропущено ${started.skipped.length}: частные адреса, служебные домены или сверх лимита — список в портале.`\n  : '';\nif (!state.iocs.length) {\n  return reply(['**MajesticTI**: индикаторы в тексте не найдены.', skipped].filter(Boolean).join('\\n'));\n}\n\nconst kindOf = ({ aggregate: a, results }) => {\n  if (!results.length && state.status === 'running') return 'pending';\n  return a.verdict === 'unknown' && a.suspicious_sources.length ? 'signals' : a.verdict;\n};\nconst RANK = { malicious: 0, signals: 1, unknown: 2, benign: 3, pending: 4 };\nconst LABEL = {\n  malicious: '🔴 Вредоносный', signals: '🟠 Подозрительные сигналы', unknown: 'Неизвестно',\n  benign: 'Чистый', pending: 'Ждёт ответов',\n};\nconst COUNT = {\n  malicious: 'вредоносных', signals: 'с сигналами', unknown: 'неизвестных', benign: 'чистых', pending: 'ждут ответов',\n};\n\nconst items = state.iocs.map((item) => ({ ...item, kind: kindOf(item) }));\nitems.sort((x, y) => RANK[x.kind] - RANK[y.kind]);\nconst counts = {};\nfor (const { kind } of items) counts[kind] = (counts[kind] ?? 0) + 1;\n\nconst code = (value) => {\n  const v = value.replace(/`/g, '%60');\n  return '`' + (v.length > 120 ? v.slice(0, 119) + '…' : v) + '`';\n};\nconst line = ({ defanged, aggregate: a, kind: k }) => {\n  let text = `- ${LABEL[k]} ${code(defanged)}`;\n  if (k === 'malicious') text += ` — ${a.malicious_sources.join(', ')}`;\n  if (k === 'signals') text += ` — ${a.suspicious_sources.join(', ')}`;\n  if (a.conflict) text += ' · источники противоречат друг другу';\n  if (a.allowlisted) text += ' · в allowlist';\n  return text;\n};\n\nconst n = items.length;\nconst summary = Object.keys(RANK).filter((k) => counts[k]).map((k) => `${COUNT[k]} ${counts[k]}`).join(' · ');\nconst lines = [`**MajesticTI**: ${n} ${plural(n, 'индикатор', 'индикатора', 'индикаторов')} — ${summary}`];\nif (state.status === 'running') lines.push('_Проверка ещё идёт: ниже то, что уже пришло._');\nlines.push('', ...items.slice(0, MAX_LINES).map(line));\nif (n > MAX_LINES) lines.push(`- …и ещё ${n - MAX_LINES} в портале`);\nlines.push('');\n// Same wording as the portal's note under an unknown verdict.\nif (counts.unknown || counts.signals) lines.push('Не найден в источниках или нет подтверждения — это не означает, что объект безопасен.');\nif (skipped) lines.push(skipped);\nlines.push(link);\nreturn reply(lines.join('\\n'));\n"
+      }
+    },
+    {
+      "id": "60a8d66a-b6df-5ca0-985e-23ff22971311",
+      "name": "Ошибка запуска",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        360
+      ],
+      "parameters": {
+        "jsCode": "// POST /api/v1/check did not answer 201: tell the analyst why, in terms they can act on.\nconst r = $input.first().json;\nconst REASONS = {\n  400: 'портал не узнал имя хоста: добавьте его в MTI_ALLOWED_HOSTS или поправьте portal_url в «Настройках»',\n  401: 'портал не принял токен: он истёк или отозван, создайте новый в «Профиле» учётки n8n',\n  413: 'слишком большой текст (больше 1 МБ)',\n};\nlet why;\nif (r.error) {\n  why = 'портал недоступен: ' + (r.error.message ?? JSON.stringify(r.error));\n} else {\n  const detail = r.body?.detail;\n  why = REASONS[r.statusCode] ?? `ответ ${r.statusCode}` + (typeof detail === 'string' ? `: ${detail}` : '');\n}\nreturn [{ json: { text: `**MajesticTI**: проверка не запущена — ${why}.` } }];\n"
+      }
+    },
+    {
+      "id": "d55e7960-3cbf-509d-82f6-d0b6bebd4d7f",
+      "name": "Ответ в Mattermost",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        300
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Разбор команды').first().json.response_url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ response_type: $('Настройки').first().json.response_type, text: $json.text }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Mattermost /ioc": {
+      "main": [
+        [
+          {
+            "node": "Настройки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Настройки": {
+      "main": [
+        [
+          {
+            "node": "Разбор команды",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разбор команды": {
+      "main": [
+        [
+          {
+            "node": "Есть текст?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Есть текст?": {
+      "main": [
+        [
+          {
+            "node": "Проверяю",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Подсказка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Проверяю": {
+      "main": [
+        [
+          {
+            "node": "Запустить проверку",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Запустить проверку": {
+      "main": [
+        [
+          {
+            "node": "Запущена?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Запущена?": {
+      "main": [
+        [
+          {
+            "node": "Пауза",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ошибка запуска",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Пауза": {
+      "main": [
+        [
+          {
+            "node": "Состояние проверки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Состояние проверки": {
+      "main": [
+        [
+          {
+            "node": "Ещё идёт?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ещё идёт?": {
+      "main": [
+        [
+          {
+            "node": "Пауза",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Сообщение",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Сообщение": {
+      "main": [
+        [
+          {
+            "node": "Ответ в Mattermost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ошибка запуска": {
+      "main": [
+        [
+          {
+            "node": "Ответ в Mattermost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false
+  }
+}

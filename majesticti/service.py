@@ -7,6 +7,7 @@ nothing to the database (TZ F-HS-2); the pasted text itself is never stored.
 import hashlib
 import uuid
 from collections.abc import AsyncGenerator, Callable, Collection
+from contextlib import aclosing
 from datetime import datetime
 
 from pydantic import BaseModel
@@ -106,21 +107,27 @@ class CheckService:
     ) -> AsyncGenerator[CheckEvent, None]:
         by_ioc: dict[Ioc, list[SourceResult]] = {ioc: [] for ioc in prepared.extraction.iocs}
         history = self._history if prepared.persisted else None
+        results = self._orchestrator.run(
+            prepared.extraction.iocs,
+            sources=sources,
+            use_cache=use_cache,
+            store_cache=not prepared.private,
+        )
         try:
-            async for result in self._orchestrator.run(
-                prepared.extraction.iocs,
-                sources=sources,
-                use_cache=use_cache,
-                store_cache=not prepared.private,
-            ):
-                by_ioc[result.ioc].append(result)
-                if history is not None:
-                    await history.add_result(prepared.id, result)
-                yield CheckEvent(
-                    check_id=prepared.id,
-                    result=result,
-                    aggregate=self.aggregate(result.ioc, by_ioc[result.ioc]),
-                )
+            # aclosing: when this generator is closed early (SSE client gone, shutdown), the
+            # orchestrator's is closed with it and its source tasks are cancelled right here.
+            # `async for` alone leaves them running until the garbage collector finalizes the
+            # generator — at a random moment, possibly after the database is gone (hang).
+            async with aclosing(results):
+                async for result in results:
+                    by_ioc[result.ioc].append(result)
+                    if history is not None:
+                        await history.add_result(prepared.id, result)
+                    yield CheckEvent(
+                        check_id=prepared.id,
+                        result=result,
+                        aggregate=self.aggregate(result.ioc, by_ioc[result.ioc]),
+                    )
         finally:
             if history is not None:
                 await history.set_aggregates(

@@ -195,6 +195,7 @@ async def test_report_pages(tmp_path: Path) -> None:
         for html in (listing, page):
             assert "<img src=x" not in html and "&lt;img src=x onerror=alert(1)&gt;" in html
         assert "2[.]59[.]183[.]215" in page and "hxxps://evil-update[.]ru/apk/fsb[.]apk" in page
+        assert page.count('<details class="ioc-group" open>') == 3
         assert "Удалить отчёт" in page
         assert "Ничего не найдено" in (await api.get("/reports", params={"q": "nope"})).text
         assert (await api.get("/reports/9999")).status_code == 404

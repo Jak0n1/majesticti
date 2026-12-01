@@ -7,7 +7,7 @@ to the UI over SSE. A slow or failing source never blocks or breaks the others.
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterator, Callable, Collection, Sequence
+from collections.abc import AsyncGenerator, Callable, Collection, Sequence
 
 import httpx
 
@@ -109,7 +109,7 @@ class Orchestrator:
         sources: Collection[str] | None = None,
         use_cache: bool = True,
         store_cache: bool = True,
-    ) -> AsyncIterator[SourceResult]:
+    ) -> AsyncGenerator[SourceResult, None]:
         """`use_cache=False` skips reading the cache ("refresh"); `store_cache=False` leaves no
         trace in it (private checks: the cache would show the IOC was looked up)."""
         tasks = [

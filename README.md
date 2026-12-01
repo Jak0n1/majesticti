@@ -232,6 +232,7 @@ crt.sh, RDAP и Shodan InternetDB работают без ключей. Исто
 | 🧭 [`docs/sources.md`](docs/sources.md) | источники, ключи, как ответы превращаются в вердикты, особенности |
 | ⚖️ [`docs/verdict.md`](docs/verdict.md) | логика вердикта, сигналы, противоречия, allowlist, примеры |
 | 🔌 [`docs/api.md`](docs/api.md) | REST API и поток результатов; интерактивно — `/docs` при `MTI_API_DOCS=true` |
+| 💬 [`docs/integrations.md`](docs/integrations.md) | n8n и Mattermost: готовый workflow для команды `/ioc` в чате |
 | 🛠️ [`CONTRIBUTING.md`](CONTRIBUTING.md) | разработка, шаблон нового источника, сборка архива, чек-лист PR |
 | ✅ [`docs/acceptance.md`](docs/acceptance.md) | приёмка MVP: критерии ТЗ, ретро-тест на 50 IOC |
 | 📝 [`CHANGELOG.md`](CHANGELOG.md) | изменения по версиям |
