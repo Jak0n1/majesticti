@@ -8,7 +8,7 @@
 
 Вставьте IP, домен, URL, хэш или фрагмент лога. MajesticTI извлечёт IOC, проверит их по источникам и покажет сводный вердикт и основания для него.
 
-[![Релиз](https://img.shields.io/github/v/release/Jak0n1/majesticti?label=release)](https://github.com/Jak0n1/majesticti/releases/latest)
+[![Релиз](https://img.shields.io/github/v/release/Jak0n1/majesticti?label=release)](https://github.com/Jak0n1/majesticti/releases)
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 [![Лицензия Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
