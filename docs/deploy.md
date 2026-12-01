@@ -107,19 +107,21 @@ curl -4 -sS -m 10 -o /dev/null -w '%{http_code}\n' -x http://proxy.corp.local:31
 
 ## 2. Скопировать архив на сервер
 
-Архив и файл контрольной суммы лежат на странице релиза (`Assets`). Пока репозиторий приватный — скачайте их на
-своей машине (в браузере или `gh release download v0.3.0 -p '*-amd64.tar.gz*'`) и скопируйте на сервер:
+Скачайте архив и файл контрольной суммы на свою машину с вкладки `Assets` или командой
+`gh release download v1.0.0 -p '*-amd64.tar.gz*'`. [Релиз MajesticTI 1.0.0](https://github.com/Jak0n1/majesticti/releases/tag/v1.0.0)
+
+Скопируйте оба файла на сервер:
 
 ```bash
-scp majesticti-0.3.0-ubuntu24.04-amd64.tar.gz* admin@ti.corp.local:
+scp majesticti-1.0.0-ubuntu24.04-amd64.tar.gz* admin@ti.corp.local:
 ```
 
 На сервере:
 
 ```bash
-sha256sum -c majesticti-0.3.0-ubuntu24.04-amd64.tar.gz.sha256    # должно быть OK
-tar -xzf majesticti-0.3.0-ubuntu24.04-amd64.tar.gz
-cd majesticti-0.3.0-ubuntu24.04-amd64
+sha256sum -c majesticti-1.0.0-ubuntu24.04-amd64.tar.gz.sha256    # должно быть OK
+tar -xzf majesticti-1.0.0-ubuntu24.04-amd64.tar.gz
+cd majesticti-1.0.0-ubuntu24.04-amd64
 ```
 
 Сертификат и ключ корпоративного CA (шаг 4) положите на сервер туда же, например в домашний каталог.
@@ -275,11 +277,17 @@ sudo majesticti restart
 архив на сервер (шаг 2) и:
 
 ```bash
-sudo majesticti update majesticti-0.3.1-ubuntu24.04-amd64.tar.gz
+sudo majesticti update majesticti-1.0.0-ubuntu24.04-amd64.tar.gz
 ```
 
-Перед обновлением делается копия базы; настройки, сертификат и данные сохраняются, миграции базы применяются
-при старте. То же самое делает `sudo ./install.sh` из распакованного нового архива.
+При работающем контейнере установщик сначала делает копию базы. Если контейнер уже остановлен,
+автоматической копии перед обновлением не будет. Настройки, сертификат и том данных сохраняются,
+миграции базы применяются при старте. Из распакованного нового архива ту же операцию выполняет
+`sudo ./install.sh`.
+
+Если после обновления портал недоступен, проверьте `sudo majesticti status`. При неработающем Docker
+проверьте `sudo systemctl status docker --no-pager`. Если сама ВМ не загружается или недоступна по SSH,
+проверьте её через консоль гипервизора.
 
 **Откат** — тот же `majesticti update` со старым архивом: установщик предупредит и спросит подтверждение. Если
 новая версия меняла схему базы, после отката восстановите копию, сделанную перед обновлением (раздел 9).
@@ -398,7 +406,7 @@ HTTPS и сигнала, если ответ не `200` несколько ми�
 
 ```bash
 git clone https://github.com/Jak0n1/majesticti.git /opt/majesticti && cd /opt/majesticti
-git checkout v0.3.0
+git checkout v1.0.0
 cp .env.example .env && chmod 600 .env && nano .env      # ключи, MTI_DOMAIN, MTI_TLS (см. шаг 4)
 echo 'COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml' >> .env
 docker compose up -d --build

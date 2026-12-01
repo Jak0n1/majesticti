@@ -35,6 +35,12 @@
     notFound: "Проверка не найдена. Приватные проверки хранятся в памяти один час и пропадают после перезапуска сервера.",
     failed: "Проверка прервана внутренней ошибкой: часть ответов могла не прийти. Подробности — в логе сервера.",
   };
+  var IOC_GROUPS = [
+    { key: "malicious", label: "Вредоносных", filter: "Вредоносные", color: "v-malicious" },
+    { key: "signals", label: "С сигналами", filter: "С подозрительными сигналами", color: "v-suspicious" },
+    { key: "unknown", label: "Неизвестных без сигналов", filter: "Неизвестные без сигналов", color: "v-unknown" },
+    { key: "benign", label: "Чистых", filter: "Чистые", color: "v-benign" },
+  ];
   var VERDICT_RANK = { malicious: 0, signals: 1, unknown: 2, benign: 3 };
 
   // --- small helpers ----------------------------------------------------------------------
@@ -192,6 +198,7 @@
     if (app.stream) { app.stream.close(); app.stream = null; }
     app.checkId = checkId;
     app.items = new Map();
+    app.filter = { text: "", type: "", verdict: "" };
     app.expanded = new Set();
     app.sightings = new Map();
     app.seen = new Set();
@@ -727,7 +734,21 @@
   function renderMultiShell() {
     var types = [];
     app.items.forEach(function (item) { if (types.indexOf(item.ioc.type) === -1) types.push(item.ioc.type); });
-    dom.chips = h("div", { class: "stat-row" });
+    var distribution = h("div", { class: "ioc-distribution", "aria-hidden": "true" });
+    var chips = h("div", { class: "stat-row", role: "group", "aria-label": "Сводка и фильтры по вердиктам" });
+    dom.groups = IOC_GROUPS.map(function (group) {
+      var segment = h("span", { class: group.color });
+      var count = h("span", { class: "v" });
+      var button = h("button", {
+        type: "button", class: "stat " + group.color,
+        onclick: function () {
+          setVerdictFilter(app.filter.verdict === group.key ? "" : group.key);
+        },
+      }, count, h("span", { class: "k", text: group.label }));
+      distribution.append(segment);
+      chips.append(button);
+      return { key: group.key, segment: segment, count: count, button: button };
+    });
     dom.search = h("input", { type: "text", placeholder: "Поиск по индикатору", "aria-label": "Поиск" });
     dom.search.addEventListener("input", function () { app.filter.text = dom.search.value.trim().toLowerCase(); renderRows(); });
     dom.type = h("select", { "aria-label": "Тип" },
@@ -736,11 +757,14 @@
     dom.type.addEventListener("change", function () { app.filter.type = dom.type.value; renderRows(); });
     dom.verdict = h("select", { "aria-label": "Вердикт" },
       h("option", { value: "", text: "Все вердикты" }),
-      h("option", { value: "malicious", text: "Вредоносные" }),
-      h("option", { value: "signals", text: "С подозрительными сигналами" }),
-      h("option", { value: "unknown", text: "Неизвестные без сигналов" }),
-      h("option", { value: "benign", text: "Чистые" }));
-    dom.verdict.addEventListener("change", function () { app.filter.verdict = dom.verdict.value; renderRows(); });
+      IOC_GROUPS.map(function (group) {
+        return h("option", { value: group.key, text: group.filter });
+      }));
+    dom.verdict.addEventListener("change", function () { setVerdictFilter(dom.verdict.value); });
+    dom.search.value = app.filter.text;
+    dom.type.value = app.filter.type;
+    dom.verdict.value = app.filter.verdict;
+    dom.visibleCount = h("p", { class: "ioc-visible-count" });
 
     var columns = [
       ["ioc", "Индикатор", ""], ["type", "Тип", "col-type"], ["verdict", "Вердикт", ""],
@@ -756,31 +780,30 @@
     });
     dom.tbody = h("tbody");
     return h("section", { class: "panel multi" },
-      dom.chips,
+      distribution, chips,
       h("div", { class: "filters" }, dom.search, dom.type, dom.verdict),
+      dom.visibleCount,
       h("div", { class: "table-wrap" },
         h("table", { class: "table" }, h("thead", null, h("tr", null, dom.headers)), dom.tbody)));
   }
 
-  function renderChips() {
+  function setVerdictFilter(value) {
+    app.filter.verdict = value;
+    dom.verdict.value = value;
+    renderRows();
+  }
+
+  function updateDistribution() {
     var counts = { malicious: 0, signals: 0, unknown: 0, benign: 0 };
     app.items.forEach(function (item) { counts[verdictGroup(item)] += 1; });
-    var labels = { malicious: "Вредоносных", signals: "С сигналами", unknown: "Неизвестных", benign: "Чистых" };
-    var classes = { malicious: "v-malicious", signals: "v-suspicious", unknown: "v-unknown", benign: "v-benign" };
-    // All four counters stay in place (a zero is a fact too); a counter filters the table.
-    fill(dom.chips, Object.keys(counts).map(function (k) {
-      var pressed = app.filter.verdict === k;
-      var chip = h("button", {
-        type: "button", class: "stat " + classes[k], "aria-pressed": pressed ? "true" : "false",
-        disabled: !counts[k] && !pressed,
-      }, h("span", { class: "v", text: counts[k] }), h("span", { class: "k", text: labels[k] }));
-      chip.addEventListener("click", function () {
-        app.filter.verdict = app.filter.verdict === k ? "" : k;
-        dom.verdict.value = app.filter.verdict;
-        renderRows();
-      });
-      return chip;
-    }));
+    dom.groups.forEach(function (group) {
+      var count = counts[group.key];
+      var pressed = app.filter.verdict === group.key;
+      group.segment.style.flexGrow = count;
+      group.count.textContent = count;
+      group.button.setAttribute("aria-pressed", String(pressed));
+      group.button.disabled = !count && !pressed;
+    });
   }
 
   function sortValue(item, key) {
@@ -795,7 +818,7 @@
   }
 
   function renderRows() {
-    renderChips();
+    updateDistribution();
     dom.headers.forEach(function (th) {
       var active = th.getAttribute("data-sort") === app.sort.key;
       th.setAttribute("aria-sort", active ? (app.sort.dir > 0 ? "ascending" : "descending") : "none");
@@ -807,6 +830,7 @@
       if (f.text && item.ioc.value.indexOf(f.text) === -1 && item.defanged.toLowerCase().indexOf(f.text) === -1) return false;
       return true;
     });
+    dom.visibleCount.textContent = "Показано " + items.length + " из " + app.items.size + " IOC";
     items.sort(function (a, b) {
       var x = sortValue(a, app.sort.key), y = sortValue(b, app.sort.key);
       if (x < y) return -app.sort.dir;

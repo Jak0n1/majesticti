@@ -531,6 +531,12 @@ a.tag:hover { border-color: var(--text); background: rgba(var(--glow), 0.05); }
 /* --- multi IOC: counters, table ------------------------------------------------------ */
 
 .multi { padding-top: 18px; }
+.ioc-distribution {
+  display: flex; height: 8px; overflow: hidden; border-radius: 999px;
+  margin-bottom: 12px; background: var(--surface-2);
+}
+.ioc-distribution > span { flex: 0 1 0; background: currentColor; }
+.ioc-visible-count { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
 .stat-row {
   display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px;
   background: var(--border-soft); border: 1px solid var(--border-soft);
